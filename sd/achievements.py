@@ -38,9 +38,9 @@ ACHIEVEMENTS = [
 ]
 COLLECTION_KEY = "complete"
 ACHIEVEMENTS.extend([
-    ("pair10", "Два сердца", "достичь 10-го уровня пары", "rare", "pair_level", 10),
-    ("pair25", "Крепкий союз", "достичь 25-го уровня пары", "epic", "pair_level", 25),
-    ("pair50", "Союз корон", "достичь 50-го уровня пары", "legendary", "pair_level", 50),
+    ("pair10", "Два сердца", "достичь 10-го уровня брака", "rare", "pair_level", 10),
+    ("pair25", "Крепкий союз", "достичь 25-го уровня брака", "epic", "pair_level", 25),
+    ("pair50", "Союз корон", "достичь 50-го уровня брака", "legendary", "pair_level", 50),
     ("season3", "В числе лучших", "закончить месяц в тройке лидеров по опыту", "epic", "season_top", 1),
     ("season1", "Первый при дворе", "занять первое место в месячном топе по опыту", "legendary", "season_first", 1),
     ("quests1", "Долг исполнен", "забрать награду за три недельных поручения", "rare", "weekly_claimed", 1),
@@ -136,28 +136,45 @@ async def notify(inter: discord.Interaction):
 AFTER_ACTION.append(notify)
 
 
-async def show_achievements(inter, member):
+MARRIAGE_ACHIEVEMENTS = ("married", "pair10", "pair25", "pair50")
+
+
+def achievement_line(entry, stats):
+    key, label, condition, _, stat, needed = entry
+    if key in stats["ach"]:
+        return f"{E(f'sd_ach_{key}', '🏅')} **{label}** — {condition}"
+    have = min(stats[stat], needed)
+    unit = ""
+    if stat == "voice":
+        have, needed, unit = have // 60, needed // 60, " ч"
+    progress = f" ({have:,}/{needed:,}{unit})".replace(",", " ") if needed > 1 else ""
+    return f"{E(f'sd_ach_{key}_off', '🔒')} {label} — {condition}{progress}"
+
+
+async def show_achievements(inter, member, *, marriage_only=False):
     await unlock(inter.guild_id, member.id)
     stats = await get_stats(inter.guild_id, member.id)
     opened = stats["ach"] & BY_KEY.keys()
+    count = sum(key in opened for key in MARRIAGE_ACHIEVEMENTS)
+    marriage_title = f"{E('sd_marriage_ach', '💍')} Достижения брака · {count}/{len(MARRIAGE_ACHIEVEMENTS)}"
+    marriage_lines = []
+    for key in MARRIAGE_ACHIEVEMENTS:
+        entry = BY_KEY[key]
+        reward = RARITY[entry[3]][2]
+        marriage_lines.append(f"{achievement_line(entry, stats)} · +{reward:,} монет".replace(",", " "))
+    marriage_text = "\n".join(marriage_lines)
+    if marriage_only:
+        card = embed(marriage_title, marriage_text)
+        return await send_card(inter, card, "marry", rows=[["couple", "ach"]])
+
     card = embed(f"Достижения {member.display_name} · {len(opened)}/{len(ACHIEVEMENTS)}",
                  "🏅 открыто · 🔒 закрыто · награда выдаётся сразу при открытии")
     for rarity, (name, icon, reward) in RARITY.items():
-        lines = []
-        for key, label, condition, group, stat, needed in ACHIEVEMENTS:
-            if group != rarity:
-                continue
-            if key in opened:
-                lines.append(f"{E(f'sd_ach_{key}', '🏅')} **{label}** — {condition}")
-                continue
-            have = min(stats[stat], needed)
-            unit = ""
-            if stat == "voice":
-                have, needed, unit = have // 60, needed // 60, " ч"
-            progress = f" ({have:,}/{needed:,}{unit})".replace(",", " ") if needed > 1 else ""
-            lines.append(f"{E(f'sd_ach_{key}_off', '🔒')} {label} — {condition}{progress}")
+        lines = [achievement_line(entry, stats) for entry in ACHIEVEMENTS
+                 if entry[3] == rarity and entry[0] not in MARRIAGE_ACHIEVEMENTS]
         header = f"{E(f'sd_gem_{rarity}', icon)} {name} · +{reward:,} монет".replace(",", " ")
         card.add_field(name=header, value="\n".join(lines), inline=False)
+    card.add_field(name=marriage_title, value=marriage_text, inline=False)
     await send_card(inter, card, "top", rows=[["profile"]])
 
 

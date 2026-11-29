@@ -157,7 +157,7 @@ async def profile(inter: discord.Interaction, участник: discord.Member |
         nxt_cell = ("Путь", "выбери в /путь")
     data = {"name": m.display_name, "title": title, "level": lvl, "have": have, "need": need,
             "cells": [("Монеты", f"{s['coins']:,}".replace(",", " ")),
-                      ("Пара", partner, ring_icon),
+                      ("Брак", partner, ring_icon),
                       ("Жалованье", f"{work_pay(lvl)} / 12 ч" if path else "—"),
                       ("В голосовых", f"{vmin // 60} ч {vmin % 60} мин"),
                       ("Достижения", f"{len(s['ach'])} / {len(ACHIEVEMENTS)}"),

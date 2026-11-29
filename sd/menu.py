@@ -7,7 +7,9 @@ from discord import app_commands
 
 from .core import wrong_channel, E, card_name, BUTTONS, DAILY_REWARD, after_action, ECON_LOCK, RED, bot, fmt, reply, send_card, too_fast
 from .core import btn, button_emoji, fmt_time, member_name, send_panel, _OK, _G
-from .achievements import ACHIEVEMENTS, achievements, change_page as change_achievements, get_stats
+from .achievements import (
+    ACHIEVEMENTS, achievements, change_page as change_achievements, get_stats, show_achievements,
+)
 from .economy import DAY, balance, daily, profile
 from .games import coinflip, duel
 from .levels import PATHS, RANK_STEP, WORK_COOLDOWN, get_path, is_female, next_rank, rank_of, work_pay, xp_for
@@ -41,7 +43,7 @@ async def help_cmd(inter: discord.Interaction):
                       "Опыт идёт за сообщения и время в голосовых.")
     e.add_field(name=f"{E('sd_ring', '💍')} Брак", inline=False,
                 value="`/кольца` — купить кольцо · `/брак @участник` — предложение\n"
-                      "`/пара` — парный профиль и лав-рума · `/развод`\n"
+                      "`/пара` — профиль брака и лав-рума · `/развод`\n"
                       f"`/название_румы` — своё название лав-румы за {fmt(marriage.ROOM_RENAME_PRICE)}")
     e.add_field(name=f"{E('sd_inv', '🎭')} Роли", inline=False,
                 value=f"`/создать_роль` — своя роль за {market.ROLE_CREATE_PRICE:,} монет ".replace(",", " ")
@@ -58,7 +60,7 @@ async def help_cmd(inter: discord.Interaction):
 MENU_ROWS = [
     "---", "### {sd_profile} Профиль", ["profile", "path", "work", "ach", "top"],
     "---", "### {sd_coin} Монеты", ["balance", "daily", "coin"],
-    "---", "### {sd_couple} Пара", ["couple", "rings", "loveroom"],
+    "---", "### {sd_couple} Брак", ["couple", "rings", "loveroom"],
     "---", "### {sd_inv} Роли", ["inventory", "market", "roles", "rolecreate"],
     "---", ["help"],
 ]
@@ -81,7 +83,7 @@ SECTIONS = [
     ("ach", "Достижения", "Награды за успехи"),
     ("coin", "Монетка", "Орёл или решка, выигрыш x2"),
     ("duel", "Дуэль", "Открытый вызов — принять может любой"),
-    ("couple", "Пара", "Карточка пары, лав-рума, название"),
+    ("couple", "Брак", "Профиль брака, лав-рума и достижения"),
     ("rings", "Магазин колец", "Посмотреть и купить кольца"),
     ("loveroom", "Лав-рума", "Открыть комнату для двоих"),
     ("market", "Рынок ролей", "Роли, созданные игроками"),
@@ -140,7 +142,7 @@ async def dashboard(inter: discord.Interaction):
     if mar:
         other = mar["b"] if mar["a"] == m.id else mar["a"]
         days = max(0, (now - (mar["since"] or now)) // 86400)
-        lines = [("couple", f"Пара: {await member_name(inter.guild, other)} · вместе {days} дн.")]
+        lines = [("couple", f"Брак: {await member_name(inter.guild, other)} · вместе {days} дн.")]
     else:
         lines = [("ring", "Пары пока нет — кольцо можно купить в разделе «Кольца»")]
     todo = [(s.get(stat, 0) / need, name, s.get(stat, 0), need)
@@ -186,6 +188,8 @@ async def menu_action(key: str, inter: discord.Interaction, n: int = 0, side: st
         await pick_path(inter, key[5:])
     elif key == "ach":
         await achievements.callback(inter, None)
+    elif key == "ach:marriage":
+        await show_achievements(inter, inter.user, marriage_only=True)
     elif key.startswith("ach:"):
         await change_achievements(inter, key)
     elif key in ("top", "top:lvl"):

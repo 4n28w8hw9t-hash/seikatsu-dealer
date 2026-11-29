@@ -398,7 +398,7 @@ async def avatar_of(guild: discord.Guild, uid: int) -> bytes | None:
         return None
 
 
-@bot.tree.command(name="пара", description="Парный профиль")
+@bot.tree.command(name="пара", description="Профиль брака")
 @app_commands.describe(участник="Чью пару посмотреть")
 async def couple(inter: discord.Interaction, участник: discord.Member | None = None):
     m = участник or inter.user
@@ -406,8 +406,8 @@ async def couple(inter: discord.Interaction, участник: discord.Member | 
     if not mar:
         who = "Ты не в браке" if m.id == inter.user.id else f"{m.display_name} не в браке"
         return await reply(inter, embed=embed(
-            "💔 Пары нет", f"{who}.\nКупи кольцо в лавке и сделай предложение: `/брак @участник`."),
-            rows=[["rings"]], key="marry")
+            "💔 Брак не заключён", f"{who}.\nКупи кольцо в лавке и сделай предложение: `/брак @участник`."),
+            rows=[["rings", "ach:marriage"]] if m.id == inter.user.id else [["rings"]], key="marry")
     lvl = level_of(mar["xp"])
     days = anniversary_days(mar)
     milestone = latest_anniversary(days)
@@ -430,7 +430,7 @@ async def couple(inter: discord.Interaction, участник: discord.Member | 
     if preview: data["moon_rings"]=True
     avs = [await avatar_of(inter.guild, mar["a"]), await avatar_of(inter.guild, mar["b"])]
     mine = inter.user.id in (mar["a"], mar["b"])
-    rows = [["loveroom", "pairquest"], ["ringbook", "anniversary", "roomname", "divorce"]] if mine else []
+    rows = [["loveroom", "pairquest", "ach:marriage"], ["ringbook", "anniversary", "roomname", "divorce"]] if mine else []
     if preview: rows=[["wb:itemrings","wb:store"]]
     banners = getattr(bot, "banners", {})
     try:
@@ -441,7 +441,7 @@ async def couple(inter: discord.Interaction, участник: discord.Member | 
         print("Парная карточка не нарисована:", repr(ex))
     if data["moon_rings"]:
         data["cells"].append(("Памятные кольца", "Первая зимняя луна" if data["engraved"] else "Зимняя луна"))
-    e = embed(f"💞 {names[0]} & {names[1]}", f"Уровень пары **{lvl}**")
+    e = embed(f"💞 {names[0]} & {names[1]}", f"Уровень брака **{lvl}**")
     for n, v in data["cells"]:
         e.add_field(name=n, value=v)
     if data["rings"]:
