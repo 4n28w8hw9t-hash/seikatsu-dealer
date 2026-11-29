@@ -691,8 +691,79 @@ async def _court_hook(ch: discord.TextChannel, name: str = "Канцлер дв�
     return await ch.create_webhook(name=name, avatar=avatar, reason="Сообщения двора")
 
 
-async def _chancellor_hook(ch: discord.TextChannel):
-    return await _court_hook(ch, "Канцлер двора", "ustav")
+async def publish_court_panel(ch, key, name, banner_key, banner, view, *, old_keys=()):
+    permissions = ch.permissions_for(ch.guild.me)
+
+    def files():
+        return [discord.File(banner, filename=f"{banner_key}.jpg")] if banner else []
+
+    hook = None
+    if permissions.manage_webhooks:
+        try:
+            hook = await _court_hook(ch, name, banner_key)
+        except discord.HTTPException as ex:
+            print(f"Вебхук «{name}» недоступен:", repr(ex))
+
+    needed = [(permissions.view_channel, "Просматривать канал"),
+              (permissions.send_messages, "Отправлять сообщения"),
+              (permissions.read_message_history, "Читать историю сообщений")]
+    if banner:
+        needed.append((permissions.attach_files, "Прикреплять файлы"))
+    missing = [label for allowed, label in needed if not allowed]
+    if hook is None and missing:
+        print(f"Панель «{name}» в #{ch.name} пропущена. Нужны права: {', '.join(missing)}.")
+        return
+
+    async with bot.db.execute("SELECT value FROM meta WHERE key=?", (key,)) as cur:
+        row = await cur.fetchone()
+    if row:
+        mid = int(row[0])
+        if hook:
+            try:
+                await hook.edit_message(mid, view=view, attachments=files())
+                return
+            except (discord.NotFound, discord.Forbidden):
+                pass
+        if permissions.view_channel and permissions.read_message_history:
+            try:
+                message = await ch.fetch_message(mid)
+                if message.author.id == bot.user.id:
+                    await message.edit(view=view, attachments=files())
+                    return
+            except (discord.NotFound, discord.Forbidden):
+                pass
+
+    if hook:
+        try:
+            msg = await hook.send(view=view, files=files(), wait=True)
+        except (discord.NotFound, discord.Forbidden):
+            if missing:
+                raise
+            msg = await ch.send(view=view, files=files())
+    else:
+        msg = await ch.send(view=view, files=files())
+    await bot.db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (key, str(msg.id)))
+    await bot.db.commit()
+
+    for old_key in old_keys:
+        async with bot.db.execute("SELECT value FROM meta WHERE key=?", (old_key,)) as cur:
+            old = await cur.fetchone()
+        if not old:
+            continue
+        mid = int(old[0])
+        if hook:
+            try:
+                await hook.delete_message(mid)
+                continue
+            except (discord.NotFound, discord.Forbidden):
+                pass
+        if permissions.view_channel and permissions.read_message_history:
+            try:
+                message = await ch.fetch_message(mid)
+                if message.author.id == bot.user.id:
+                    await message.delete()
+            except (discord.NotFound, discord.Forbidden):
+                pass
 
 
 @bot.listen("on_ready")
@@ -700,51 +771,12 @@ async def post_rules():
     ch = bot.get_channel(RULES_CHANNEL)
     if not isinstance(ch, discord.TextChannel):
         return
-    key = f"rules_v3_{ch.id}"          # смена ключа = опубликовать заново (старое сообщение удаляется)
-    old_keys = [f"rules_msg_{ch.id}", f"rules_v2_{ch.id}"]
     try:
-        bot.add_view(RulesLayout())    # кнопки работают и после перезапуска
-        cur = await bot.db.execute("SELECT value FROM meta WHERE key=?", (key,))
-        row = await cur.fetchone()
-        old_ids = []
-        if not row:
-            for k in old_keys:
-                c2 = await bot.db.execute("SELECT value FROM meta WHERE key=?", (k,))
-                r2 = await c2.fetchone()
-                if r2:
-                    old_ids.append(int(r2[0]))
-        view = RulesLayout(ch.guild)
-        banner = _rules_banner()
-        files = [discord.File(banner, filename="ustav.jpg")] if banner else []
-        try:
-            hook = await _chancellor_hook(ch)
-        except discord.HTTPException as ex:   # нет права «Управлять вебхуками» — пишет сам бот
-            print("Вебхук не создан:", repr(ex))
-            hook = None
-        if row:
-            mid = int(row[0])
-            try:
-                if hook:
-                    await hook.edit_message(mid, view=view, attachments=files)
-                else:
-                    await (await ch.fetch_message(mid)).edit(view=view, attachments=files)
-                return
-            except discord.HTTPException:
-                pass   # сообщение удалено — публикуем заново
-        for mid in old_ids:   # убираем прежний устав
-            try:
-                if hook:
-                    await hook.delete_message(mid)
-                else:
-                    await (await ch.fetch_message(mid)).delete()
-            except discord.HTTPException:
-                pass
-        if hook:
-            msg = await hook.send(view=view, files=files, wait=True)
-        else:
-            msg = await ch.send(view=view, files=files)
-        await bot.db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (key, str(msg.id)))
-        await bot.db.commit()
+        bot.add_view(RulesLayout())
+        await publish_court_panel(
+            ch, f"rules_v3_{ch.id}", "Канцлер двора", "ustav", _rules_banner(), RulesLayout(ch.guild),
+            old_keys=(f"rules_msg_{ch.id}", f"rules_v2_{ch.id}"),
+        )
     except Exception as ex:
         print("Устав не опубликован:", repr(ex))
 
@@ -813,32 +845,10 @@ async def post_gerby():
     ch = bot.get_channel(ROLES_CHANNEL)
     if not isinstance(ch, discord.TextChannel):
         return
-    key = f"gerby_v1_{ch.id}"
     try:
         bot.add_view(GerbyLayout())
-        path = getattr(bot, "banners", {}).get("gerby")
-        files = [discord.File(path, filename="gerby.jpg")] if path and os.path.exists(path) else []
-        try:
-            hook = await _court_hook(ch, "Герольд", "gerby")
-        except discord.HTTPException as ex:
-            print("Вебхук Герольда не создан:", repr(ex))
-            hook = None
-        cur = await bot.db.execute("SELECT value FROM meta WHERE key=?", (key,))
-        row = await cur.fetchone()
-        if row:
-            try:
-                if hook:
-                    await hook.edit_message(int(row[0]), view=GerbyLayout(), attachments=files)
-                else:
-                    await (await ch.fetch_message(int(row[0]))).edit(view=GerbyLayout(), attachments=files)
-                return
-            except discord.HTTPException:
-                pass
-        if hook:
-            msg = await hook.send(view=GerbyLayout(), files=files, wait=True)
-        else:
-            msg = await ch.send(view=GerbyLayout(), files=files)
-        await bot.db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (key, str(msg.id)))
-        await bot.db.commit()
+        banner = getattr(bot, "banners", {}).get("gerby")
+        await publish_court_panel(ch, f"gerby_v1_{ch.id}", "Герольд", "gerby",
+                                  banner if banner and os.path.exists(banner) else None, GerbyLayout())
     except Exception as ex:
         print("Гербы не опубликованы:", repr(ex))
