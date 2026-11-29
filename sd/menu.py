@@ -7,7 +7,7 @@ from discord import app_commands
 
 from .core import wrong_channel, E, card_name, BUTTONS, DAILY_REWARD, after_action, ECON_LOCK, RED, bot, fmt, reply, send_card, too_fast
 from .core import btn, button_emoji, fmt_time, member_name, send_panel, _OK, _G
-from .achievements import ACHIEVEMENTS, achievements, get_stats
+from .achievements import ACHIEVEMENTS, achievements, change_page as change_achievements, get_stats
 from .economy import DAY, balance, daily, profile
 from .games import coinflip, duel
 from .levels import PATHS, RANK_STEP, WORK_COOLDOWN, get_path, is_female, next_rank, rank_of, work_pay, xp_for
@@ -186,6 +186,8 @@ async def menu_action(key: str, inter: discord.Interaction, n: int = 0, side: st
         await pick_path(inter, key[5:])
     elif key == "ach":
         await achievements.callback(inter, None)
+    elif key.startswith("ach:"):
+        await change_achievements(inter, key)
     elif key in ("top", "top:lvl"):
         await top.show_top(inter, "lvl")
     elif key in ("top:coin", "top:season"):
@@ -354,7 +356,7 @@ async def on_interaction(inter: discord.Interaction):
         side = str(vals[0])
     registered = key.partition("@")[0] if key.startswith("wb:") else key
     if (registered not in BUTTONS and key not in ("inv:filter", "anniversary:pick", "showcase:save", "showcase:toggle", "showcase:more", "showcase:clear")
-            and not key.startswith(("mk:", "inv:roles:", "history:", "season:archive:"))):
+            and not key.startswith(("mk:", "inv:roles:", "history:", "season:archive:", "ach:"))):
         return
     try:
         if await wrong_channel(inter):

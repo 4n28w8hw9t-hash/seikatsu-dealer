@@ -38,6 +38,32 @@ class ProgressionTests(IsolatedAsyncioTestCase):
         self.addAsyncCleanup(bot.db.close)
         self.inter = SimpleNamespace(guild_id=7, user=SimpleNamespace(id=1))
 
+    async def test_new_achievements_use_saved_progress_and_reward_full_collection_once(self):
+        from sd import achievements
+
+        g, uid, partner = 7, 1, 2
+        await core.bot.get_user(g, uid)
+        await core.bot.get_user(g, partner)
+        targets = {"pair10", "pair25", "pair50", "season3", "season1", "quests1"}
+        prior = achievements.COLLECTION_KEYS - targets
+        async with core.bot.transaction() as db:
+            await db.execute("UPDATE users SET ach=? WHERE guild_id=? AND user_id=?",
+                             (",".join(prior), g, uid))
+            await db.execute("INSERT INTO marriages(guild_id,a,b,since,ring,xp) VALUES(7,1,2,1,'silver',?)",
+                             (levels.xp_for(50),))
+            await db.execute("INSERT INTO season_awards VALUES(7,'2026-10',1,1)")
+            await db.execute("INSERT INTO weekly_quests(guild_id,user_id,week,claimed) VALUES(7,1,'2026-10-05',1)")
+        released = await asyncio.gather(achievements.unlock(g, uid), achievements.unlock(g, uid))
+        granted = [key for batch in released for key in batch]
+        self.assertCountEqual(granted, targets | {achievements.COLLECTION_KEY})
+        reward = sum(achievements.RARITY[achievements.BY_KEY[key][3]][2] for key in granted)
+        self.assertEqual((await core.bot.get_user(g, uid))["balance"], core.START_BALANCE + reward)
+        self.assertTrue(set(achievements.COLLECTION_KEYS) <= (await achievements.get_stats(g, uid))["ach"])
+        self.assertIn("ach:complete", await showcase.earned(g, uid))
+        other = await achievements.unlock(g, partner)
+        self.assertTrue({"pair10", "pair25", "pair50"} <= set(other))
+        self.assertNotIn("complete", other)
+
     async def test_rings_purchase_profiles_collection_and_dropdown(self):
         from io import BytesIO
         from PIL import Image

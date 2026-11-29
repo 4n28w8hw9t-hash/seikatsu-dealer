@@ -36,6 +36,18 @@ ACHIEVEMENTS = [
     ("trendsetter", "Законодатель моды", "одну твою роль купили 25 человек", "legendary", "best", 25),
     ("icon", "Икона стиля", "самая продаваемая роль на сервере (от 5 продаж)", "legendary", "top", 1),
 ]
+COLLECTION_KEY = "complete"
+ACHIEVEMENTS.extend([
+    ("pair10", "Два сердца", "достичь 10-го уровня пары", "rare", "pair_level", 10),
+    ("pair25", "Крепкий союз", "достичь 25-го уровня пары", "epic", "pair_level", 25),
+    ("pair50", "Союз корон", "достичь 50-го уровня пары", "legendary", "pair_level", 50),
+    ("season3", "В числе лучших", "закончить месяц в тройке лидеров по опыту", "epic", "season_top", 1),
+    ("season1", "Первый при дворе", "занять первое место в месячном топе по опыту", "legendary", "season_first", 1),
+    ("quests1", "Долг исполнен", "забрать награду за три недельных поручения", "rare", "weekly_claimed", 1),
+])
+COLLECTION_KEYS = frozenset(key for key, *_ in ACHIEVEMENTS)
+ACHIEVEMENTS.append((COLLECTION_KEY, "Полная коллекция", "открыть все остальные достижения",
+                     "legendary", "collection", len(COLLECTION_KEYS)))
 BY_KEY = {a[0]: a for a in ACHIEVEMENTS}
 
 
@@ -49,19 +61,33 @@ async def get_stats(guild_id: int, user_id: int) -> dict:
     from .marriage import get_marriage
     mar = await get_marriage(guild_id, user_id)
     roles = await role_stats(guild_id, user_id)
+    async with bot.db.execute(
+        "SELECT (SELECT MIN(place) FROM season_awards WHERE guild_id=? AND user_id=?), "
+        "EXISTS (SELECT 1 FROM weekly_quests WHERE guild_id=? AND user_id=? AND claimed=1)",
+        (guild_id, user_id, guild_id, user_id),
+    ) as cur:
+        season_place, weekly_claimed = await cur.fetchone()
+    unlocked = set(filter(None, (ach or "").split(",")))
     return {"xp": xp or 0, "level": level_of(xp or 0), "msgs": msgs or 0, "voice": vmin or 0,
             "duels": duels or 0, "flips": flips or 0, "works": works or 0,
             "coins": u["balance"], "streak": u["streak"], "married": int(mar is not None),
             "marriage": mar, "created": roles["created"], "sold": roles["sold"],
             "best": roles["best"], "top": int(roles["top"]),
-            "ach": set(filter(None, (ach or "").split(",")))}
+            "pair_level": level_of(mar["xp"] or 0) if mar else 0,
+            "season_top": int(season_place in (1, 2, 3)),
+            "season_first": int(season_place == 1),
+            "weekly_claimed": weekly_claimed,
+            "collection": len(unlocked & COLLECTION_KEYS),
+            "ach": unlocked}
 
 
 async def unlock(guild_id: int, user_id: int) -> list[str]:
     """Открывает заработанные достижения и выдаёт за них монеты. Возвращает новые."""
     s = await get_stats(guild_id, user_id)
-    new = [k for k, _, _, _, stat, need in ACHIEVEMENTS if k not in s["ach"] and s[stat] >= need]
-    if not new:
+    new = [k for k, _, _, _, stat, need in ACHIEVEMENTS
+           if k != COLLECTION_KEY and k not in s["ach"] and s[stat] >= need]
+    collection_due = COLLECTION_KEY not in s["ach"] and COLLECTION_KEYS.issubset(s["ach"].union(new))
+    if not new and not collection_due:
         return []
     async with bot.transaction() as db:
         async with db.execute("SELECT ach FROM users WHERE guild_id=? AND user_id=?",
@@ -71,6 +97,8 @@ async def unlock(guild_id: int, user_id: int) -> list[str]:
             return []
         unlocked = set(filter(None, (row[0] or "").split(",")))
         new = [key for key in new if key not in unlocked]
+        if COLLECTION_KEY not in unlocked and COLLECTION_KEYS.issubset(unlocked.union(new)):
+            new.append(COLLECTION_KEY)
         if not new:
             return []
         reward = sum(RARITY[BY_KEY[key][3]][2] for key in new)
@@ -108,28 +136,54 @@ async def notify(inter: discord.Interaction):
 AFTER_ACTION.append(notify)
 
 
-@bot.tree.command(name="достижения", description="Все достижения: что открыто, что нет, награды")
+async def show_achievements(inter, member, rarity="common"):
+    await unlock(inter.guild_id, member.id)
+    stats = await get_stats(inter.guild_id, member.id)
+    opened = stats["ach"] & BY_KEY.keys()
+    title = f"Достижения {member.display_name} · {len(opened)}/{len(ACHIEVEMENTS)}"
+    name, icon, reward = RARITY[rarity]
+    lines = []
+    for key, label, condition, group, stat, needed in ACHIEVEMENTS:
+        if group != rarity:
+            continue
+        if key in opened:
+            lines.append(f"{E(f'sd_ach_{key}', '🏅')} **{label}** — {condition}")
+        else:
+            have = min(stats[stat], needed)
+            unit = ""
+            if stat == "voice":
+                have, needed, unit = have // 60, needed // 60, " ч"
+            progress = f" ({have:,}/{needed:,}{unit})".replace(",", " ") if needed > 1 else ""
+            lines.append(f"{E(f'sd_ach_{key}_off', '🔒')} {label} — {condition}{progress}")
+    description = f"**{icon} {name} · +{fmt(reward)} за открытие**\n\n" + "\n".join(lines)
+    buttons = [
+        discord.ui.Button(label=label, style=discord.ButtonStyle.primary if key == rarity
+                          else discord.ButtonStyle.secondary,
+                          custom_id=f"sd:ach:{key}:{member.id}", disabled=key == rarity)
+        for key, (label, _, _) in RARITY.items()
+    ]
+    await send_card(inter, embed(title, description), "top", rows=[buttons, ["profile"]])
+
+
+async def change_page(inter, key):
+    _, _, rest = key.partition(":")
+    rarity, _, member_id = rest.partition(":")
+    if rarity not in RARITY or not member_id.isascii() or not member_id.isdecimal() or len(member_id) > 20:
+        return
+    uid = int(member_id)
+    if uid == inter.user.id:
+        member = inter.user
+    else:
+        try:
+            member = inter.guild.get_member(uid) or await inter.guild.fetch_member(uid)
+        except discord.HTTPException:
+            from .core import reply
+            return await reply(inter, "Участник недоступен.", rows=[["ach"]])
+    await show_achievements(inter, member, rarity)
+
+
+@bot.tree.command(name="достижения", description="Достижения, прогресс и награды")
+@app_commands.guild_only()
 @app_commands.describe(участник="Чьи достижения посмотреть")
 async def achievements(inter: discord.Interaction, участник: discord.Member | None = None):
-    m = участник or inter.user
-    await unlock(inter.guild_id, m.id)
-    s = await get_stats(inter.guild_id, m.id)
-    e = embed(f"Достижения {m.display_name} · {len(s['ach'] & set(BY_KEY))}/{len(ACHIEVEMENTS)}",
-              "🏅 открыто · 🔒 закрыто · награда выдаётся сразу при открытии")
-    for rar, (rname, icon, reward) in RARITY.items():
-        lines = []
-        for k, name, cond, r, stat, need in ACHIEVEMENTS:
-            if r != rar:
-                continue
-            if k in s["ach"]:
-                lines.append(f"{E(f'sd_ach_{k}', '🏅')} **{name}** — {cond}")
-            else:
-                have = min(s[stat], need)
-                if stat == "voice":   # минуты показываем часами
-                    have, need = have // 60, need // 60
-                prog = f" ({have:,}/{need:,}{' ч' if stat == 'voice' else ''})".replace(",", " ") \
-                    if need > 1 else ""
-                lines.append(f"{E(f'sd_ach_{k}_off', '🔒')} {name} — {cond}{prog}")
-        e.add_field(name=f"{icon} {rname} · +{reward:,} монет".replace(",", " "),
-                    value="\n".join(lines), inline=False)
-    await send_card(inter, e, "top", rows=[["profile"]])
+    await show_achievements(inter, участник or inter.user)

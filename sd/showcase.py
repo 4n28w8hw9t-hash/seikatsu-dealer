@@ -2,7 +2,7 @@
 import discord
 from discord import app_commands
 
-from .achievements import ACHIEVEMENTS, BY_KEY
+from .achievements import ACHIEVEMENTS, BY_KEY, unlock
 from .core import E, bot, button_icon, embed, send_card
 
 SEASON_LABELS = ("Золото сезона", "Серебро сезона", "Бронза сезона")
@@ -116,6 +116,7 @@ def badge_emoji(key):
 
 async def show(inter: discord.Interaction, notice=""):
     g, uid = inter.guild_id, inter.user.id
+    await unlock(g, uid)
     available = await earned(g, uid)
     selected = await selection(g, uid, available)
     lines = [f"**Значки в профиле · {len(selected)}/{BADGE_LIMIT}**"]
