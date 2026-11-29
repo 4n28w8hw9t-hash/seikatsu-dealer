@@ -136,33 +136,29 @@ async def notify(inter: discord.Interaction):
 AFTER_ACTION.append(notify)
 
 
-async def show_achievements(inter, member, rarity="common"):
+async def show_achievements(inter, member):
     await unlock(inter.guild_id, member.id)
     stats = await get_stats(inter.guild_id, member.id)
     opened = stats["ach"] & BY_KEY.keys()
-    title = f"Достижения {member.display_name} · {len(opened)}/{len(ACHIEVEMENTS)}"
-    name, icon, reward = RARITY[rarity]
-    lines = []
-    for key, label, condition, group, stat, needed in ACHIEVEMENTS:
-        if group != rarity:
-            continue
-        if key in opened:
-            lines.append(f"{E(f'sd_ach_{key}', '🏅')} **{label}** — {condition}")
-        else:
+    card = embed(f"Достижения {member.display_name} · {len(opened)}/{len(ACHIEVEMENTS)}",
+                 "🏅 открыто · 🔒 закрыто · награда выдаётся сразу при открытии")
+    for rarity, (name, icon, reward) in RARITY.items():
+        lines = []
+        for key, label, condition, group, stat, needed in ACHIEVEMENTS:
+            if group != rarity:
+                continue
+            if key in opened:
+                lines.append(f"{E(f'sd_ach_{key}', '🏅')} **{label}** — {condition}")
+                continue
             have = min(stats[stat], needed)
             unit = ""
             if stat == "voice":
                 have, needed, unit = have // 60, needed // 60, " ч"
             progress = f" ({have:,}/{needed:,}{unit})".replace(",", " ") if needed > 1 else ""
             lines.append(f"{E(f'sd_ach_{key}_off', '🔒')} {label} — {condition}{progress}")
-    description = f"**{icon} {name} · +{fmt(reward)} за открытие**\n\n" + "\n".join(lines)
-    buttons = [
-        discord.ui.Button(label=label, style=discord.ButtonStyle.primary if key == rarity
-                          else discord.ButtonStyle.secondary,
-                          custom_id=f"sd:ach:{key}:{member.id}", disabled=key == rarity)
-        for key, (label, _, _) in RARITY.items()
-    ]
-    await send_card(inter, embed(title, description), "top", rows=[buttons, ["profile"]])
+        header = f"{E(f'sd_gem_{rarity}', icon)} {name} · +{reward:,} монет".replace(",", " ")
+        card.add_field(name=header, value="\n".join(lines), inline=False)
+    await send_card(inter, card, "top", rows=[["profile"]])
 
 
 async def change_page(inter, key):
@@ -179,7 +175,7 @@ async def change_page(inter, key):
         except discord.HTTPException:
             from .core import reply
             return await reply(inter, "Участник недоступен.", rows=[["ach"]])
-    await show_achievements(inter, member, rarity)
+    await show_achievements(inter, member)
 
 
 @bot.tree.command(name="достижения", description="Достижения, прогресс и награды")
