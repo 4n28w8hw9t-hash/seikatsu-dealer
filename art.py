@@ -491,7 +491,7 @@ WINTER_SKINS = {
         "panel": (16, 46, 70, 185), "solid": (14, 38, 58),
         "accent": (196, 238, 255), "accent_d": (100, 160, 200), "muted": (140, 185, 205),
         "glow": (110, 225, 255), "snow": 110, "sparkle": True,
-        "frame": "throne", "border": True, "plate": True,
+        "frame": "throne", "border": True, "plate": True, "anim": True,
     },
 }
 _WINTER_ART = os.path.join(os.path.dirname(os.path.abspath(__file__)), "winter_art")
@@ -537,6 +537,79 @@ def _snow(img, count, sparkle=False):
             d.ellipse((x - 1.5, y - 1.5, x + 1.5, y + 1.5), fill=(255, 255, 255, 255))
     layer = layer.filter(ImageFilter.GaussianBlur(0.6))
     img.paste(layer, (0, 0), layer)
+
+
+def _animate(base, stars, frames=30, ms=80):
+    """Живая карточка: три слоя падающего снега и мерцающие звёзды, бесшовный цикл в GIF.
+
+    Каждый слой снега — узор, повторяющийся по вертикали с периодом period; за цикл слой
+    сдвигается ровно на период, поэтому последний кадр переходит в первый без скачка.
+    В кадрах после первого неизменённые пиксели прозрачны — так GIF весит в разы меньше."""
+    from PIL import ImageFilter
+    W, H = base.size
+    rng = _np.random.default_rng(26)
+    layers = []
+    for period, count, radius, alpha, sway in ((150, 26, (1.0, 1.7), (110, 180), 4),
+                                               (225, 14, (1.6, 2.7), (150, 215), 7),
+                                               (340, 6, (2.8, 4.4), (180, 235), 11)):
+        flakes = [(rng.uniform(0, W), rng.uniform(0, period), rng.uniform(*radius),
+                   int(rng.uniform(*alpha)), rng.uniform(0, 1)) for _ in range(count)]
+        layers.append((period, flakes, sway))
+    extra = [(rng.uniform(40, W - 40), rng.uniform(40, H - 40)) for _ in range(14)]
+    stars = [(x, y, 12, rng.uniform(0, 1)) for x, y in stars] + [(x, y, 6, rng.uniform(0, 1)) for x, y in extra]
+
+    def frame(t):
+        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(layer)
+        phase = t / frames
+        for period, flakes, sway in layers:
+            shift = period * phase
+            for x0, y0, r, a, p in flakes:
+                x = (x0 + sway * _np.sin(2 * _np.pi * (phase + p))) % W
+                y = (y0 + shift) % period - period
+                while y < H + r:
+                    if y > -r:
+                        d.ellipse((x - r, y - r, x + r, y + r), fill=(236, 246, 255, a))
+                    y += period
+        for x, y, size, p in stars:
+            glow = max(0.0, float(_np.sin(2 * _np.pi * (phase + p)))) ** 3
+            if glow < 0.08:
+                continue
+            s, a = size * (0.5 + glow), int(255 * glow)
+            d.line((x - s, y, x + s, y), fill=(225, 248, 255, a), width=1)
+            d.line((x, y - s, x, y + s), fill=(225, 248, 255, a), width=1)
+            q = s * 0.45
+            d.line((x - q, y - q, x + q, y + q), fill=(225, 248, 255, a // 2))
+            d.line((x - q, y + q, x + q, y - q), fill=(225, 248, 255, a // 2))
+            d.ellipse((x - 2, y - 2, x + 2, y + 2), fill=(255, 255, 255, a))
+        layer = layer.filter(ImageFilter.GaussianBlur(0.6))
+        pic = base.copy()
+        pic.paste(layer, (0, 0), layer)
+        return pic
+
+    shots = [frame(t) for t in range(frames)]
+    # общая палитра на 255 цветов (индекс 255 — прозрачный), фон с дизерингом один раз
+    sample = Image.new("RGB", (W, H * 2))
+    sample.paste(base, (0, 0))
+    sample.paste(shots[frames // 3], (0, H))
+    pal = sample.quantize(255, method=Image.Quantize.MEDIANCUT)
+    base_idx = _np.asarray(base.quantize(palette=pal, dither=Image.Dither.FLOYDSTEINBERG))
+    base_rgb = _np.asarray(base)
+    out, prev = [], None
+    for shot in shots:
+        rgb = _np.asarray(shot)
+        idx = _np.where((rgb != base_rgb).any(-1),
+                        _np.asarray(shot.quantize(palette=pal, dither=Image.Dither.NONE)), base_idx)
+        cur = idx.astype(_np.uint8)
+        enc = cur if prev is None else _np.where(cur == prev, 255, cur).astype(_np.uint8)
+        prev = cur
+        im = Image.fromarray(enc, "P")
+        im.putpalette(pal.getpalette()[:765] + [0, 0, 0])
+        out.append(im)
+    buf = _io.BytesIO()
+    out[0].save(buf, "GIF", save_all=True, append_images=out[1:], duration=ms, loop=0,
+                disposal=1, transparency=255, optimize=False)
+    return buf.getvalue()
 
 
 def _halo(img, center, radius, color):
@@ -653,10 +726,13 @@ def _ring_strip(img, d, rings, left, top, right, caption, panel=P_PANEL, accent=
 
 
 def profile_card(banner_path, data: dict, avatar: bytes | None = None,
-                 W: int = 1000, H: int = 600) -> bytes:
-    """Профиль: персонаж слева, аватар, имя, титул, опыт и карточки характеристик."""
+                 W: int = 1000, H: int = 600, animated: bool = False) -> bytes:
+    """Профиль: персонаж слева, аватар, имя, титул, опыт и карточки характеристик.
+
+    animated=True у легендарного фона возвращает GIF (падающий снег, мерцание), иначе PNG."""
     skin = data.get("skin", "")
     theme = WINTER_SKINS.get(skin, {})
+    live = animated and theme.get("anim", False)
     accent, dark = theme.get("accent", P_GOLD), theme.get("accent_d", P_GOLD_D)
     solid = theme.get("solid", theme.get("panel", P_PANEL))
     badges = data.get("showcase") or []
@@ -690,7 +766,7 @@ def profile_card(banner_path, data: dict, avatar: bytes | None = None,
     tx = _portrait(img, banner_path, 360, skin=skin, theme=theme)
     if tx == 40 and theme.get("veil"):   # без персонажа текст идёт с левого края — вуаль на всю ширину
         _veil(img, 0, theme)
-    if theme.get("snow"):
+    if theme.get("snow") and not live:   # у живой карточки снег падает в кадрах
         _snow(img, theme["snow"], theme.get("sparkle", False))
     if theme.get("border"):
         _ice_border(img, accent, dark)
@@ -746,6 +822,10 @@ def profile_card(banner_path, data: dict, avatar: bytes | None = None,
             _t(d, (text_x, centre - (text_top + text_bottom) // 2), label, font, accent)
     if not theme.get("border"):
         _pframe(img, accent, dark)
+    if live:   # блики на ледяных углах и короне аватара
+        cx, cy = tx + 39, 34 + 39
+        return _animate(img, [(34, 34), (W - 35, 34), (34, H - 35), (W - 35, H - 35),
+                              (cx, cy - 64), (cx - 34, cy - 50), (cx + 34, cy - 50), (cx + 46, cy + 28)])
     out = _io.BytesIO()
     img.save(out, "PNG")
     return out.getvalue()

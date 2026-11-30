@@ -194,9 +194,9 @@ async def profile(inter: discord.Interaction, участник: discord.Member |
         png = await asyncio.to_thread(
             art.profile_card, banners.get(title_banner(path, lvl, is_female(m)) or "")
             or banners.get("profile")
-            or banners.get("help"), data, avatar)
+            or banners.get("help"), data, avatar, animated=True)
         note = "Примерка · оформление можно приобрести в лавке бала." if preview else None
-        return await reply(inter, note, image=("profile.png", png), rows=rows, nav=False)
+        return await reply(inter, note, image=("profile.gif" if png[:3] == b"GIF" else "profile.png", png), rows=rows, nav=False)
     except Exception as ex:
         print("Карточка профиля не нарисована:", repr(ex))
     e = embed(f"Профиль {m.display_name}", f"**{title}** · уровень **{lvl}** · опыт {have} / {need}")

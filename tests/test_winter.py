@@ -220,6 +220,15 @@ class WinterBallTests(IsolatedAsyncioTestCase):
             pic = Image.open(BytesIO(art.profile_card(str(path), dict(data, skin=skin, frame=frame))))
             variants.append(pic.getpixel((25, 30)))
         self.assertEqual(len(set(variants)), 5)
+        # живая легендарная карточка — GIF с бесшовным циклом, остальные остаются PNG
+        live = art.profile_card(str(path), dict(data, skin="throne", frame=""), animated=True)
+        self.assertEqual(live[:3], b"GIF")
+        self.assertLess(len(live), 2 * 1024 * 1024)
+        gif = Image.open(BytesIO(live))
+        self.assertEqual(gif.n_frames, 30)
+        self.assertTrue(gif.info.get("loop") == 0)
+        epic = art.profile_card(str(path), dict(data, skin="ballroom", frame=""), animated=True)
+        self.assertEqual(epic[:4], b"\x89PNG")
 
     async def test_daily_bonus_and_shop_budget(self):
         from sd import snowballs as snow
