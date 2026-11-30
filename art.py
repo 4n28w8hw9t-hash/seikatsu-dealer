@@ -383,10 +383,11 @@ def _portrait(img, banner_path, zone, *, skin="", fit=False):
     return zone + 34
 
 
-def _avatar(img, data: bytes | None, xy, size):
+def _avatar(img, data: bytes | None, xy, size, rim=True):
     d = ImageDraw.Draw(img)
     x, y = xy
-    d.ellipse([x - 4, y - 4, x + size + 4, y + size + 4], fill=P_GOLD)
+    if rim:   # под зимней рамкой золотой ободок не нужен — его закрывает рамка
+        d.ellipse([x - 4, y - 4, x + size + 4, y + size + 4], fill=P_GOLD)
     d.ellipse([x - 1, y - 1, x + size + 1, y + size + 1], fill=(20, 6, 8))
     try:
         av = Image.open(_io.BytesIO(data)).convert("RGB").resize((size, size), Image.LANCZOS)
@@ -395,6 +396,62 @@ def _avatar(img, data: bytes | None, xy, size):
     m = Image.new("L", (size * 4, size * 4), 0)
     ImageDraw.Draw(m).ellipse([0, 0, size * 4 - 1, size * 4 - 1], fill=255)
     img.paste(av, (x, y), m.resize((size, size), Image.LANCZOS))
+
+
+# Рамка аватара: (иконка, цвет свечения). «Без рамки» — обычный золотой ободок.
+AVATAR_FRAMES = {
+    "frost": ("wb_frame_frost", (150, 205, 255)),
+    "crown": ("wb_frame", (235, 205, 130)),
+    "lace": ("wb_lace", (190, 215, 255)),
+    "aurora": ("wb_aurora", (80, 230, 190)),
+}
+
+
+@__import__("functools").lru_cache(maxsize=8)
+def _frame_art(name):
+    """Иконка рамки и её отверстие: (картинка, центр x, центр y, радиус) в пикселях иконки."""
+    p = os.path.join(_ICON_DIR, f"{name}.png")
+    if not os.path.exists(p):
+        return None
+    from PIL import ImageFilter
+    im = Image.open(p).convert("RGBA")
+    w, h = im.size
+    # Узор может быть ажурным: слегка утолщаем его, чтобы заливка не утекла наружу.
+    solid = im.getchannel("A").point(lambda v: 255 if v > 100 else 0).filter(ImageFilter.MaxFilter(5))
+    hole = ImageOps.invert(solid)
+    ImageDraw.floodfill(hole, (w // 2, h // 2), 128)
+    ys, xs = _np.nonzero(_np.asarray(hole) == 128)
+    if len(xs) < 50 or xs.min() == 0 or ys.min() == 0 or xs.max() == w - 1 or ys.max() == h - 1:
+        return im, w / 2, h / 2, w * 0.3
+    return im, xs.mean(), ys.mean(), math.sqrt(len(xs) / math.pi) + 2
+
+
+def _avatar_frame(img, frame, center, radius):
+    """Рисует рамку вокруг аватара с тенью и свечением. Возвращает правый край рамки."""
+    from PIL import ImageFilter
+    spec = AVATAR_FRAMES.get(frame)
+    found = _frame_art(spec[0]) if spec else None
+    if not found:
+        return None
+    im, cx, cy, hole = found
+    scale = (radius + 1) / hole   # рамка чуть заходит на край аватара — без щели
+    fw, fh = round(im.width * scale), round(im.height * scale)
+    rim = im.resize((fw, fh), Image.LANCZOS)
+    x, y = round(center[0] - cx * scale), round(center[1] - cy * scale)
+    pad = 16
+    alpha = Image.new("L", (fw + 2 * pad, fh + 2 * pad), 0)
+    alpha.paste(rim.getchannel("A"), (pad, pad))
+    glow = alpha.filter(ImageFilter.GaussianBlur(7)).point(lambda v: min(255, v * 0.9))
+    shadow = alpha.filter(ImageFilter.GaussianBlur(4)).point(lambda v: v * 0.6)
+    img.paste((0, 0, 0), (x - pad + 2, y - pad + 4), shadow)
+    img.paste(spec[1], (x - pad, y - pad), glow)
+    img.paste(rim, (x, y), rim)
+    if frame == "crown":
+        crown = _icon("wb_crown", round(radius * 1.05))
+        top = y + (rim.getbbox() or (0, 0, 0, 0))[1]
+        if crown:
+            img.paste(crown, (round(center[0] - crown.width / 2), max(2, top - crown.height // 2)), crown)
+    return x + (rim.getbbox() or (0, 0, fw, 0))[2]
 
 
 def _shadow_text(d, xy, text, font, fill):
@@ -482,17 +539,14 @@ def profile_card(banner_path, data: dict, avatar: bytes | None = None,
     tx = _portrait(img, banner_path, 360, skin=skin)
     d = ImageDraw.Draw(img)
     right = W - 34
-    _avatar(img, avatar, (tx, 34), 78)
     frame = data.get("frame")
-    if frame in ("frost", "crown","lace","aurora"):
-        rim = _icon("wb_"+frame if frame in ("lace","aurora") else "wb_frame", 127)
-        if rim:
-            img.paste(rim,(tx-24,9),rim)
-        if frame == "crown":
-            crown = _icon("wb_crown",40)
-            if crown:
-                img.paste(crown,(tx+19,10),crown)
+    framed = frame in AVATAR_FRAMES
+    _avatar(img, avatar, (tx, 34), 78, rim=not framed)
     nx = tx + 100
+    if framed:
+        edge = _avatar_frame(img, frame, (tx + 39, 34 + 39), 39)
+        # Ник на одной линии для всех рамок и не заезжает на узор.
+        nx = max(tx + 118, (edge or 0) + 10)
     name, f = _pfit(d, str(data["name"]), "sc", 52, right - nx, 24)
     _shadow_text(d, (nx, 26), name, f, P_CREAM)
     head = f"{data['title']} — уровень {data['level']}" if data.get("title") else f"Уровень {data['level']}"
