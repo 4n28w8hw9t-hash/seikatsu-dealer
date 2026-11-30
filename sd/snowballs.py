@@ -5,13 +5,18 @@ import time
 
 from . import winter_state as w
 
+# Всё личное оформление стоит 1210 ❄ — столько гарантированно набирает тот, кто каждый день
+# проходит осаду и загадку (см. winter_state.DAILY_BONUS). Кольца — для пар, сверху.
 SHOP = {
-    "lace": ("Морозное кружево", 60, "frame"),
-    "night": ("Северная ночь", 80, "skin"),
-    "yard": ("Заснеженный двор", 100, "skin"),
+    "lace": ("Морозное кружево", 70, "frame"),
+    "night": ("Северная ночь", 90, "skin"),
+    "yard": ("Заснеженный двор", 110, "skin"),
     "rings": ("Кольца Зимней луны", 160, "pair"),
     "aurora": ("Северное сияние", 180, "frame"),
+    "ballroom": ("Хрустальный зал", 280, "skin"),
+    "throne": ("Трон Королевы Метели", 480, "skin"),
 }
+RINGS_DISCOUNT = 120   # цена колец после «Прикрой меня»
 TARGETS = (
     ("Левый край", "Гребень", "Правый край"),
     ("Левый сугроб", "Средний сугроб", "Правый сугроб"),
@@ -60,7 +65,13 @@ async def relay(db, g, u, day, stamp):
         "INSERT INTO snow_pairs VALUES(?,?,?,?,1) ON CONFLICT(g,a,b,since) DO UPDATE SET step=step+1",
         (g, *mar),
     )
-    return "Оба сыграли обе роли! Комплект теперь стоит 120 снежинок." if step == 3 else "Манёвр выполнен."
+    return (
+        f"Оба сыграли обе роли! Комплект теперь стоит {RINGS_DISCOUNT} снежинок." if step == 3 else "Манёвр выполнен."
+    )
+
+
+def rings_price(step):
+    return RINGS_DISCOUNT if step >= 4 else SHOP["rings"][1]
 
 
 async def purchase(db, g, u, key, day):
@@ -76,8 +87,7 @@ async def purchase(db, g, u, key, day):
             == 2
         ):
             return "У вас уже есть оба кольца."
-        if await pair_step(db, g, mar) >= 4:
-            price = 120
+        price = rings_price(await pair_step(db, g, mar))
     elif key in await inventory(db, g, u):
         return "Предмет уже в твоей коллекции."
     cur = await db.execute(
@@ -171,6 +181,8 @@ async def throw(db, g, u, day, choice, stamp):
             (g, g),
         )
         bonus = " Подарок спасён! Всем участникам этой главы ещё по 3 снежинки."
+    if used == 4:   # последний снежок дня
+        bonus += await w.day_bonus(db, g, u, day)
     return (
         ("Попадание!" if correct else "Снежок прошёл мимо.") + f" +{reward} снежинок. Урон {damage}." + bonus
     )

@@ -303,12 +303,12 @@ def _pbg(w, h, cx=0.22):
     return Image.fromarray(_np.clip(img, 0, 255).astype(_np.uint8), "RGB")
 
 
-def _pframe(img):
+def _pframe(img, accent=P_GOLD, dark=P_GOLD_D):
     d = ImageDraw.Draw(img)
     w, h = img.size
-    d.rectangle([10, 10, w - 11, h - 11], outline=P_GOLD_D, width=2)
+    d.rectangle([10, 10, w - 11, h - 11], outline=dark, width=2)
     for cx, cy in ((10, 10), (w - 11, 10), (10, h - 11), (w - 11, h - 11)):
-        d.polygon([(cx, cy - 7), (cx + 7, cy), (cx, cy + 7), (cx - 7, cy)], fill=P_GOLD)
+        d.polygon([(cx, cy - 7), (cx + 7, cy), (cx, cy + 7), (cx - 7, cy)], fill=accent)
 
 
 def portrait_path(banner_path):
@@ -337,7 +337,7 @@ WIDE_RANK_PORTRAITS = {
 }
 
 
-def _portrait(img, banner_path, zone, *, skin="", fit=False):
+def _portrait(img, banner_path, zone, *, skin="", fit=False, theme=None):
     """Персонаж в своей левой зоне карточки (не заходит на текст). Возвращает x начала текста."""
     W, H = img.size
     char = _char_for(banner_path)
@@ -376,11 +376,27 @@ def _portrait(img, banner_path, zone, *, skin="", fit=False):
     alpha = ImageChops.multiply(layer.getchannel("A"), mask)
     img.paste(layer, (0, 0), alpha)
 
+    theme = theme or {}
+    _veil(img, zone, theme)
     d = ImageDraw.Draw(img)
-    d.rectangle([zone, 0, W, H], fill={"hall": (12,22,44), "yard": (19,32,51), "night": (8,31,38)}.get(skin,(16,5,8)))       # спокойный фон под текстом
-    d.line([(zone, 18), (zone, H - 18)], fill=P_GOLD_D, width=2)
-    d.polygon([(zone, H // 2 - 8), (zone + 8, H // 2), (zone, H // 2 + 8), (zone - 8, H // 2)], fill=P_GOLD)
+    d.line([(zone, 18), (zone, H - 18)], fill=theme.get("accent_d", P_GOLD_D), width=2)
+    d.polygon([(zone, H // 2 - 8), (zone + 8, H // 2), (zone, H // 2 + 8), (zone - 8, H // 2)],
+              fill=theme.get("accent", P_GOLD))
     return zone + 34
+
+
+def _veil(img, zone, theme):
+    """Спокойный фон под текстом: сплошной цвет или, у эпических фонов, полупрозрачная вуаль с мягким краем."""
+    W, H = img.size
+    veil = theme.get("veil")
+    if not veil:
+        ImageDraw.Draw(img).rectangle([zone, 0, W, H], fill=theme.get("right", (16, 5, 8)))
+        return
+    shade = Image.new("L", (W - zone, H), veil[3])
+    soft = ImageDraw.Draw(shade)
+    for i in range(min(40, W - zone)):
+        soft.line((i, 0, i, H), fill=round(veil[3] * (0.45 + 0.55 * i / 40)))
+    img.paste(veil[:3], (zone, 0), shade)
 
 
 def _avatar(img, data: bytes | None, xy, size, rim=True):
@@ -404,6 +420,7 @@ AVATAR_FRAMES = {
     "crown": ("wb_frame", (235, 205, 130)),
     "lace": ("wb_lace", (190, 215, 255)),
     "aurora": ("wb_aurora", (80, 230, 190)),
+    "throne": ("wb_throne_frame", (150, 225, 255)),
 }
 
 
@@ -454,51 +471,180 @@ def _avatar_frame(img, frame, center, radius):
     return x + (rim.getbbox() or (0, 0, fw, 0))[2]
 
 
+# Зимние фоны карточки профиля.
+#   обычные (hall, yard, night) — фон слева и цвет карточки;
+#   эпический (ballroom) — фон на всю карточку, ледяные акценты, снег, сияние за аватаром;
+#   легендарный (throne) — меняет карточку целиком: ледяная рамка с углами, именная плашка,
+#   своя рамка аватара, звёздный снег. Арт берётся из winter_art/, без него — запасная отрисовка.
+WINTER_SKINS = {
+    "hall": {"right": (12, 22, 44), "panel": (25, 40, 65)},
+    "yard": {"right": (19, 32, 51), "panel": (36, 55, 77)},
+    "night": {"right": (8, 31, 38), "panel": (15, 52, 55)},
+    "ballroom": {
+        "art": "skin_ballroom.jpg", "veil": (10, 14, 40, 178), "right": (10, 14, 40),
+        "panel": (30, 40, 86, 190), "solid": (24, 32, 70),
+        "accent": (170, 200, 245), "accent_d": (90, 112, 170), "muted": (150, 165, 205),
+        "glow": (150, 180, 255), "snow": 70,
+    },
+    "throne": {
+        "art": "skin_throne.jpg", "veil": (4, 16, 30, 168), "right": (4, 16, 30),
+        "panel": (16, 46, 70, 185), "solid": (14, 38, 58),
+        "accent": (196, 238, 255), "accent_d": (100, 160, 200), "muted": (140, 185, 205),
+        "glow": (110, 225, 255), "snow": 110, "sparkle": True,
+        "frame": "throne", "border": True, "plate": True,
+    },
+}
+_WINTER_ART = os.path.join(os.path.dirname(os.path.abspath(__file__)), "winter_art")
+
+
+def _winter_bg(skin, W, H):
+    """Фон эпической и легендарной карточки: арт из winter_art или запасной градиент."""
+    path = os.path.join(_WINTER_ART, WINTER_SKINS[skin]["art"])
+    if os.path.exists(path):
+        with Image.open(path) as art:
+            return ImageOps.fit(art.convert("RGB"), (W, H), Image.LANCZOS, centering=(0.5, 0.4))
+    y, x = _np.mgrid[:H, :W].astype(_np.float32)
+    glow = _np.exp(-((x - W * 0.2) / (W * 0.42)) ** 2 - ((y - H * 0.32) / (H * 0.8)) ** 2)
+    if skin == "ballroom":   # колонны и люстры хрустального зала
+        glow = glow * (0.72 + 0.28 * _np.cos(x / 23) ** 8)
+        base, light = _np.array((10, 12, 38.0)), _np.array((104, 122, 205.0))
+        rgb = base + glow[..., None] * (light - base)
+    else:                    # ледяной тронный зал и полоса сияния
+        base, light = _np.array((3, 12, 26.0)), _np.array((70, 150, 192.0))
+        rgb = base + glow[..., None] * (light - base)
+        band = _np.exp(-((y - H * (0.17 + 0.07 * _np.sin(x / 130))) / (H * 0.075)) ** 2)
+        rgb += band[..., None] * _np.array((30, 150, 120.0)) * 0.6
+    rgb += _np.random.default_rng(11).normal(0, 2.5, rgb.shape)
+    return Image.fromarray(_np.clip(rgb, 0, 255).astype(_np.uint8), "RGB")
+
+
+def _snow(img, count, sparkle=False):
+    """Снег поверх карточки: мягкие хлопья, у легендарного фона ещё и звёздочки."""
+    from PIL import ImageFilter
+    W, H = img.size
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    rng = _np.random.default_rng(26)
+    for _ in range(count):
+        x, y = rng.uniform(0, W), rng.uniform(0, H)
+        r = float(rng.choice((1, 1, 1.5, 2, 2.5, 3.5)))
+        d.ellipse((x - r, y - r, x + r, y + r), fill=(236, 246, 255, int(rng.uniform(70, 210))))
+    if sparkle:
+        for _ in range(16):
+            x, y, s = rng.uniform(24, W - 24), rng.uniform(24, H - 24), rng.uniform(4, 9)
+            d.line((x - s, y, x + s, y), fill=(225, 248, 255, 220))
+            d.line((x, y - s, x, y + s), fill=(225, 248, 255, 220))
+            d.ellipse((x - 1.5, y - 1.5, x + 1.5, y + 1.5), fill=(255, 255, 255, 255))
+    layer = layer.filter(ImageFilter.GaussianBlur(0.6))
+    img.paste(layer, (0, 0), layer)
+
+
+def _halo(img, center, radius, color):
+    """Сияние за аватаром."""
+    from PIL import ImageFilter
+    pad = radius * 2
+    mask = Image.new("L", (pad * 2, pad * 2), 0)
+    ImageDraw.Draw(mask).ellipse((pad - radius - 10, pad - radius - 10, pad + radius + 10, pad + radius + 10),
+                                 fill=170)
+    mask = mask.filter(ImageFilter.GaussianBlur(radius * 0.4))
+    img.paste(color, (center[0] - pad, center[1] - pad), mask)
+
+
+def _ice_border(img, accent, dark):
+    """Легендарная рамка карточки: двойная ледяная линия и узорные углы (арт или запасной узор)."""
+    d = ImageDraw.Draw(img)
+    w, h = img.size
+    d.rectangle([8, 8, w - 9, h - 9], outline=dark, width=3)
+    d.rectangle([15, 15, w - 16, h - 16], outline=accent, width=1)
+    corner = _icon("wb_throne_corner", 104)
+    for right in (False, True):
+        for bottom in (False, True):
+            if corner:
+                piece = ImageOps.mirror(corner) if right else corner
+                piece = ImageOps.flip(piece) if bottom else piece
+                img.paste(piece, (w - piece.width if right else 0, h - piece.height if bottom else 0), piece)
+                continue
+            cx, cy = (w - 12 if right else 12), (h - 12 if bottom else 12)
+            sx, sy = (-1 if right else 1), (-1 if bottom else 1)
+            d.polygon([(cx, cy - 13), (cx + 13, cy), (cx, cy + 13), (cx - 13, cy)], fill=accent)
+            d.polygon([(cx, cy - 6), (cx + 6, cy), (cx, cy + 6), (cx - 6, cy)], fill=dark)
+            for step in (30, 48):
+                for px, py in ((cx + sx * step, cy), (cx, cy + sy * step)):
+                    d.polygon([(px, py - 5), (px + 5, py), (px, py + 5), (px - 5, py)], fill=accent)
+            # ледяные шипы вдоль краёв
+            for i in range(3):
+                off = 62 + i * 14
+                d.line([(cx + sx * off, cy), (cx + sx * (off + 6), cy + sy * (12 - i * 3))], fill=accent, width=2)
+                d.line([(cx, cy + sy * off), (cx + sx * (12 - i * 3), cy + sy * (off + 6))], fill=accent, width=2)
+
+
+def _nameplate(img, box, accent, dark):
+    """Именная плашка легендарного фона: тёмное стекло с ледяной каймой."""
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    d.rounded_rectangle(box, radius=14, fill=(4, 14, 28, 150), outline=accent + (210,), width=1)
+    x0, y0, x1, y1 = box
+    d.line([(x0 + 18, y1 - 7), (x1 - 18, y1 - 7)], fill=dark + (200,), width=1)
+    cy = (y0 + y1) // 2
+    for cx in (x0, x1):
+        d.polygon([(cx, cy - 8), (cx + 8, cy), (cx, cy + 8), (cx - 8, cy)], fill=accent + (255,))
+    img.paste(layer, (0, 0), layer)
+
+
 def _shadow_text(d, xy, text, font, fill):
     _t(d, (xy[0] + 2, xy[1] + 3), text, font, (0, 0, 0))
     _t(d, xy, text, font, fill)
 
 
-def _bar(d, x0, y, x1, have, need, label):
+def _bar(d, x0, y, x1, have, need, label, accent=P_GOLD, dark=P_GOLD_D, track=(12, 4, 6)):
     f = _pfont("sc6", 22)
     _shadow_text(d, (x0, y), label, f, P_CREAM)
     pct = f"{have * 100 // max(1, need)}%"
-    _t(d, (x1 - _tl(d, pct, f), y), pct, f, P_GOLD)
+    _t(d, (x1 - _tl(d, pct, f), y), pct, f, accent)
     y += 32
-    d.rounded_rectangle([x0, y, x1, y + 16], radius=8, fill=(12, 4, 6), outline=P_GOLD_D, width=1)
+    d.rounded_rectangle([x0, y, x1, y + 16], radius=8, fill=track, outline=dark, width=1)
     fill = round((x1 - x0 - 6) * min(have, need) / max(1, need))
     if fill > 6:
-        d.rounded_rectangle([x0 + 3, y + 3, x0 + 3 + fill, y + 13], radius=5, fill=P_GOLD)
+        d.rounded_rectangle([x0 + 3, y + 3, x0 + 3 + fill, y + 13], radius=5, fill=accent)
     return y + 16
 
 
-def _cells(img, d, cells, x0, y, x1, cols, h=74, gap=12, panel=P_PANEL):
+def _cells(img, d, cells, x0, y, x1, cols, h=74, gap=12, panel=P_PANEL, accent=P_GOLD, muted=P_MUTED):
     cw = (x1 - x0 - gap * (cols - 1)) / cols
+    spot = lambda i: (x0 + (i % cols) * (cw + gap), y + (i // cols) * (h + gap))
+    glass = len(panel) == 4   # полупрозрачные плитки поверх фона на всю карточку
+    if glass:
+        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        paint = ImageDraw.Draw(layer)
+        for i in range(len(cells)):
+            cx, cy = spot(i)
+            paint.rounded_rectangle([cx, cy, cx + cw, cy + h], radius=8, fill=panel, outline=accent + (70,))
+        img.paste(layer, (0, 0), layer)
     for i, cell in enumerate(cells):
         label, value = cell[:2]
         icon = cell[2] if len(cell) > 2 else None
-        cx = x0 + (i % cols) * (cw + gap)
-        cy = y + (i // cols) * (h + gap)
-        d.rounded_rectangle([cx, cy, cx + cw, cy + h], radius=8, fill=panel)
-        d.rectangle([cx, cy + 10, cx + 3, cy + h - 10], fill=P_GOLD)
+        cx, cy = spot(i)
+        if not glass:
+            d.rounded_rectangle([cx, cy, cx + cw, cy + h], radius=8, fill=panel)
+        d.rectangle([cx, cy + 10, cx + 3, cy + h - 10], fill=accent)
         badge = _icon(icon, 36) if icon else None
         text_w = cw - (70 if badge else 28)
         lab, f = _pfit(d, str(label).upper(), "sc6", 19, text_w, 12)
-        _t(d, (cx + 16, cy + 9), lab, f, P_MUTED)
+        _t(d, (cx + 16, cy + 9), lab, f, muted)
         val, f = _pfit(d, str(value), "text", 30, text_w, 15)
         _t(d, (cx + 16, cy + 33), val, f, P_CREAM)
         if badge:
             img.paste(badge, (round(cx + cw - 48), round(cy + (h - 36) / 2)), badge)
 
 
-def _ring_strip(img, d, rings, left, top, right, caption):
-    _t(d, (left, top), caption, _pfont("sc6", 19), P_GOLD)
+def _ring_strip(img, d, rings, left, top, right, caption, panel=P_PANEL, accent=P_GOLD, dark=P_GOLD_D):
+    _t(d, (left, top), caption, _pfont("sc6", 19), accent)
     gap = 7
     width = (right - left - gap * (len(rings) - 1)) / len(rings)
     for i, (label, icon) in enumerate(rings):
         x = round(left + i * (width + gap))
         y = top + 25
-        d.rounded_rectangle((x, y, round(x + width), y + 34), 6, fill=P_PANEL, outline=P_GOLD_D)
+        d.rounded_rectangle((x, y, round(x + width), y + 34), 6, fill=panel, outline=dark)
         badge = _icon(icon, 27)
         if badge:
             img.paste(badge, (x + 5, y + 4), badge)
@@ -510,12 +656,17 @@ def profile_card(banner_path, data: dict, avatar: bytes | None = None,
                  W: int = 1000, H: int = 600) -> bytes:
     """Профиль: персонаж слева, аватар, имя, титул, опыт и карточки характеристик."""
     skin = data.get("skin", "")
+    theme = WINTER_SKINS.get(skin, {})
+    accent, dark = theme.get("accent", P_GOLD), theme.get("accent_d", P_GOLD_D)
+    solid = theme.get("solid", theme.get("panel", P_PANEL))
     badges = data.get("showcase") or []
     rings = data.get("rings") or []
     ring_top = H - 52
     if rings:
         H += 75 if badges else 30
-    if skin:
+    if "art" in theme:
+        img = _winter_bg(skin, W, H)
+    elif skin:
         y, x = _np.mgrid[:H,:W]
         glow = _np.exp(-((x-W*.20)/(W*.29))**2 - ((y-H*.32)/(H*.70))**2)
         if skin == "night":
@@ -536,28 +687,46 @@ def profile_card(banner_path, data: dict, avatar: bytes | None = None,
         from PIL import ImageOps
         with Image.open(os.path.join(os.path.dirname(__file__), "winter_art", "courtyard.jpg")) as courtyard:
             img.paste(ImageOps.fit(courtyard.convert("RGB"), (360,H),centering=(.44,.5)),(0,0))
-    tx = _portrait(img, banner_path, 360, skin=skin)
+    tx = _portrait(img, banner_path, 360, skin=skin, theme=theme)
+    if tx == 40 and theme.get("veil"):   # без персонажа текст идёт с левого края — вуаль на всю ширину
+        _veil(img, 0, theme)
+    if theme.get("snow"):
+        _snow(img, theme["snow"], theme.get("sparkle", False))
+    if theme.get("border"):
+        _ice_border(img, accent, dark)
     d = ImageDraw.Draw(img)
     right = W - 34
     frame = data.get("frame")
-    framed = frame in AVATAR_FRAMES
+    if not frame and theme.get("frame"):   # легендарный фон приносит свою рамку аватара
+        frame = theme["frame"] if _frame_art(AVATAR_FRAMES[theme["frame"]][0]) else "aurora"
+    framed = frame in AVATAR_FRAMES and _frame_art(AVATAR_FRAMES[frame][0]) is not None
+    if theme.get("glow"):
+        _halo(img, (tx + 39, 34 + 39), 39, theme["glow"])
     _avatar(img, avatar, (tx, 34), 78, rim=not framed)
     nx = tx + 100
     if framed:
         edge = _avatar_frame(img, frame, (tx + 39, 34 + 39), 39)
         # Ник на одной линии для всех рамок и не заезжает на узор.
         nx = max(tx + 118, (edge or 0) + 10)
+    if theme.get("plate"):
+        nx += 14
+        _nameplate(img, (nx - 18, 22, right + 6, 124), accent, dark)
+        right -= 10
+        d = ImageDraw.Draw(img)
     name, f = _pfit(d, str(data["name"]), "sc", 52, right - nx, 24)
     _shadow_text(d, (nx, 26), name, f, P_CREAM)
     head = f"{data['title']} — уровень {data['level']}" if data.get("title") else f"Уровень {data['level']}"
     head, f = _pfit(d, head, "sc6", 28, right - nx, 16)
-    _t(d, (nx, 86), head, f, P_GOLD)
+    _t(d, (nx, 86), head, f, accent)
+    if theme.get("plate"):
+        right += 10
     y = _bar(d, tx, 140, right, data["have"], max(1, data["need"]),
-             f"Опыт {data['have']:,} / {data['need']:,}".replace(",", " "))
-    _cells(img, d, data["cells"], tx, y + 22, right, cols=2,
-           panel={"hall": (25,40,65), "yard": (36,55,77), "night": (15,52,55)}.get(skin,P_PANEL))
+             f"Опыт {data['have']:,} / {data['need']:,}".replace(",", " "),
+             accent, dark, theme.get("right", (12, 4, 6)))
+    _cells(img, d, data["cells"], tx, y + 22, right, cols=2, panel=theme.get("panel", P_PANEL),
+           accent=accent, muted=theme.get("muted", P_MUTED))
     if rings:
-        _ring_strip(img, d, rings, tx, ring_top, right, "КОЛЛЕКЦИЯ КОЛЕЦ")
+        _ring_strip(img, d, rings, tx, ring_top, right, "КОЛЛЕКЦИЯ КОЛЕЦ", solid, accent, dark)
     if badges:
         gap = 10
         width = (right - tx - 2 * gap) / 3
@@ -565,7 +734,7 @@ def profile_card(banner_path, data: dict, avatar: bytes | None = None,
         for index, (key, label, name, _) in enumerate(badges[:3]):
             left = round(tx + index * (width + gap))
             end = round(tx + index * (width + gap) + width)
-            d.rounded_rectangle((left, top, end, H - 19), radius=7, fill=P_PANEL, outline=P_GOLD_D)
+            d.rounded_rectangle((left, top, end, H - 19), radius=7, fill=solid, outline=dark)
             icon = _icon(name, 26)
             if icon is None and key == "pair:weekly":
                 icon = _icon("couple", 26)
@@ -574,8 +743,9 @@ def profile_card(banner_path, data: dict, avatar: bytes | None = None,
             text_x = left + (41 if icon else 10)
             label, font = _pfit(d, label, "sc6", 18, end - text_x - 8, 12)
             _, text_top, _, text_bottom = d.textbbox((0, 0), label, font=font, features=_LNUM)
-            _t(d, (text_x, centre - (text_top + text_bottom) // 2), label, font, P_GOLD)
-    _pframe(img)
+            _t(d, (text_x, centre - (text_top + text_bottom) // 2), label, font, accent)
+    if not theme.get("border"):
+        _pframe(img, accent, dark)
     out = _io.BytesIO()
     img.save(out, "PNG")
     return out.getvalue()

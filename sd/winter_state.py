@@ -12,6 +12,25 @@ BOSSES = ("Ледяной Страж", "Лунный Волк", "Крампус"
 DATES = ("15–21 декабря", "22–28 декабря", "29 декабря – 4 января", "5–10 января")
 GOALS = (60, 80, 100, 120)
 SIGILS = ("Печать Стража", "Лунный след", "Бубенец Крампуса", "Корона Метели")
+# Награды за загадку дня: верный и неверный ответ. Бонус дня — за пустую корзинку и загадку.
+# Расчёт: даже без единого попадания и с неверными ответами за 27 дней бала выходит
+# 27 × (25 + 10 + 10) + 40 (журнал) + 25 (Принцесса) = 1280 ❄ — хватает на всё оформление лавки.
+RIDDLE_REWARD = (20, 10)
+DAILY_BONUS = 10
+# Оформление профиля по редкости: обычное — фон и цвет карточки, эпическое — фон на всю
+# карточку и эффекты, легендарное — меняет всю карточку вместе с рамками.
+SKIN_LOOKS = ("classic", "hall", "night", "yard", "ballroom", "throne")
+FRAME_LOOKS = ("bare", "frost", "crown", "lace", "aurora")
+RARITY = {
+    "common": ("Обычный", "gem_common", "⚪"),
+    "epic": ("Эпический", "gem_epic", "🟣"),
+    "legendary": ("Легендарный", "gem_legendary", "🟠"),
+}
+LOOK_RARITY = {"ballroom": "epic", "crown": "epic", "aurora": "epic", "throne": "legendary"}
+
+
+def rarity(key):
+    return RARITY[LOOK_RARITY.get(key, "common")]
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS winter26_goals (g INTEGER,boss INTEGER,goal INTEGER, PRIMARY KEY(g,boss));
 CREATE TABLE IF NOT EXISTS winter26_players (
@@ -136,6 +155,16 @@ async def progress(db, g, u):
     return totals, mine
 
 
+async def day_bonus(db, g, u, day):
+    """Бонус за все дела дня. Вызывается из последнего из двух дел — броска и загадки, поэтому раз в день."""
+    basket = await first(db, "SELECT used FROM snow_baskets WHERE g=? AND u=? AND day=?", (g, u, str(day)), -1)
+    riddle = await first(db, "SELECT 1 FROM winter26_games WHERE g=? AND u=? AND day=?", (g, u, str(day)))
+    if basket < 5 or not riddle:
+        return ""
+    await db.execute("UPDATE winter26_players SET flakes=flakes+? WHERE g=? AND u=?", (DAILY_BONUS, g, u))
+    return f" Все дела дня выполнены — ещё +{DAILY_BONUS} снежинок."
+
+
 async def cosmetics(db, g, u):
     result = await rows(db, "SELECT skin,frame FROM winter26_players WHERE g=? AND u=?", (g, u))
     return result[0] if result else ("", "")
@@ -204,9 +233,13 @@ async def act(db, g, u, key, day):
         if not cur.rowcount:
             return "Сегодняшняя загадка уже разгадана. Новая — в полночь по Москве."
         correct = key == "answer" + str(PUZZLES[(day - START).days % len(PUZZLES)][2])
-        reward = 20 if correct else 5
+        reward = RIDDLE_REWARD[0] if correct else RIDDLE_REWARD[1]
         await db.execute("UPDATE winter26_players SET flakes=flakes+? WHERE g=? AND u=?", (reward, g, u))
-        return ("Верно!" if correct else "Дух Метели дарит утешительный приз.") + f" +{reward} снежинок."
+        return (
+            ("Верно!" if correct else "Дух Метели дарит утешительный приз.")
+            + f" +{reward} снежинок."
+            + await day_bonus(db, g, u, day)
+        )
     if key.startswith("wrap_") and key[5:] in SANTA:
         if not START <= day < REVEAL:
             return "Камеристка принимает посылки с 15 по 31 декабря."
@@ -229,8 +262,8 @@ async def act(db, g, u, key, day):
             await db.executemany("INSERT OR IGNORE INTO winter26_rings VALUES(?,?)", [(g, a), (g, b)])
             return "Кольца Зимней луны украшают ваш парный профиль."
         return f"Твоя часть поручения выполнена. Совместных дней {days}/3."
-    if key in ("hall", "night", "yard", "classic", "frost", "crown", "bare", "lace", "aurora"):
-        from .snowballs import inventory
+    if key in SKIN_LOOKS + FRAME_LOOKS:
+        from .snowballs import SHOP, inventory
 
         owned = await inventory(db, g, u)
         allowed = {
@@ -239,11 +272,11 @@ async def act(db, g, u, key, day):
             "frost": any(mine),
             "crown": wins == 4,
             "bare": True,
-            **{k: k in owned for k in ("night", "yard", "lace", "aurora")},
+            **{k: k in owned for k in SHOP},
         }
-        if not allowed[key]:
+        if not allowed.get(key):
             return "Это оформление пока закрыто — условие указано в списке."
-        column = "skin" if key in ("hall", "night", "yard", "classic") else "frame"
+        column = "skin" if key in SKIN_LOOKS else "frame"
         await db.execute(
             f"UPDATE winter26_players SET {column}=? WHERE g=? AND u=?",
             ("" if key in ("classic", "bare") else key, g, u),

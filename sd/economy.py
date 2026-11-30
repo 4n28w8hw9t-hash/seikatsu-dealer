@@ -176,10 +176,9 @@ async def profile(inter: discord.Interaction, участник: discord.Member |
         data["rings"].append(("Зимняя луна", "wb_rings"))
     data["skin"], data["frame"] = await cosmetics(bot.db, g, m.id)
     preview = inter.extras.get("snow_preview")
-    if preview in ("lace", "aurora"):
-        data["frame"] = preview
-    if preview in ("night", "yard"):
-        data["skin"] = preview
+    from .snowballs import SHOP
+    if preview in SHOP and SHOP[preview][2] in ("frame", "skin"):
+        data[SHOP[preview][2]] = preview   # примерка из лавки
     data["showcase"] = [(key, *badge(key)) for key in await selection(g, m.id)]
     banners = getattr(bot, "banners", {})
     actions = ["work", "path", "ach", "couple"]

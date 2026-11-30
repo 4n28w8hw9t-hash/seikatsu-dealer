@@ -109,7 +109,7 @@ class WinterBallTests(IsolatedAsyncioTestCase):
 
         await self.hit(1, day)
         self.assertIn("закрыто", await self.act(1, "night", day))
-        await self.db.execute("UPDATE winter26_players SET flakes=80 WHERE u=1")
+        await self.db.execute("UPDATE winter26_players SET flakes=? WHERE u=1", (snow.SHOP["night"][1],))
         await self.db.commit()
 
         async def buy():
@@ -200,6 +200,8 @@ class WinterBallTests(IsolatedAsyncioTestCase):
                 "wintertop",
                 "remind",
                 "itemnight",
+                "itemballroom",
+                "itemthrone",
             ):
                 await menu.menu_action("wb:" + page, inter)
         self.assertEqual((await w.progress(self.db, 1, 3))[1], [0] * 4)
@@ -214,10 +216,39 @@ class WinterBallTests(IsolatedAsyncioTestCase):
         }
         path = Path(art.__file__).parent / "banners/noble_2.jpg"
         variants = []
-        for skin, frame in (("", ""), ("hall", "frost"), ("night", "crown")):
+        for skin, frame in (("", ""), ("hall", "frost"), ("night", "crown"), ("ballroom", "aurora"), ("throne", "")):
             pic = Image.open(BytesIO(art.profile_card(str(path), dict(data, skin=skin, frame=frame))))
             variants.append(pic.getpixel((25, 30)))
-        self.assertEqual(len(set(variants)), 3)
+        self.assertEqual(len(set(variants)), 5)
+
+    async def test_daily_bonus_and_shop_budget(self):
+        from sd import snowballs as snow
+
+        # Всё личное оформление по карману тому, кто каждый день бросает все снежки и отвечает на загадку,
+        # даже если ни разу не попал и не угадал.
+        days = (w.END - w.START).days
+        floor = days * (5 * 5 + w.RIDDLE_REWARD[1] + w.DAILY_BONUS) + 4 * 10 + 25
+        self.assertGreaterEqual(floor, sum(p for _, p, kind in snow.SHOP.values() if kind != "pair"))
+
+        async def throw_all(u, day):
+            async with core.bot.transaction() as db:
+                await w.act(db, 1, u, "ball", day)
+                await snow.pack(db, 1, u, day)
+                for used in range(5):
+                    miss = (snow.target(1, u, day, used) + 1) % 3
+                    last = await snow.throw(db, 1, u, day, miss, f"{day}.{u}.{used}")
+                return last
+
+        day = w.START + timedelta(days=1)
+        wrong = "answer" + str((w.PUZZLES[1][2] + 1) % 3)
+        # Сначала загадка, потом снежки — бонус на последнем броске.
+        await self.act(1, wrong, day)
+        self.assertIn("Все дела дня", await throw_all(1, day))
+        # Сначала снежки, потом загадка — бонус на ответе.
+        await throw_all(2, day)
+        self.assertIn("Все дела дня", await self.act(2, wrong, day))
+        flakes = await w.rows(self.db, "SELECT u, flakes FROM winter26_players WHERE g=1 ORDER BY u", ())
+        self.assertEqual(flakes, [(1, 45), (2, 45)])
 
     async def test_snow_baskets_and_shared_targets(self):
         from sd import snowballs as snow
@@ -250,7 +281,8 @@ class WinterBallTests(IsolatedAsyncioTestCase):
         async with core.bot.transaction() as db:
             await w.act(db, 1, 1, "ball", w.START)
             await db.execute("INSERT INTO marriages VALUES(1,1,2,14)")
-            await db.execute("UPDATE winter26_players SET flakes=460")
+            cost = sum(snow.SHOP[k][1] for k in ("lace", "yard", "aurora")) + snow.RINGS_DISCOUNT
+            await db.execute("UPDATE winter26_players SET flakes=?", (cost,))
             for step, u in enumerate((1, 2, 2, 1)):
                 await snow.relay(db, 1, u, w.START, f"14.{step}")
             for key in ("lace", "yard", "aurora", "rings", "rings"):

@@ -12,7 +12,7 @@ import art
 from . import snowballs as s
 from . import winter_state as w
 from . import winter_guests as guests
-from .core import _B, BUTTONS, bot, btn, button_emoji, reply
+from .core import _B, BUTTONS, E, bot, btn, button_emoji, reply
 from .winter_snow import BANNER_HEIGHT, BANNER_WIDTH, snowfall, winter_px
 
 KIND_LABELS = {"frame":"Рамка аватара","skin":"Фон карточки профиля","pair":"Комплект колец для пары"}
@@ -51,8 +51,21 @@ DESCRIPTIONS = {
     "rings": "Два кольца за одну покупку — по одному каждому супругу. "
     "Можно получить и бесплатно: 3 совместных дня «Парного поручения».",
     "aurora": "Переливы северного сияния вокруг аватара.",
+    "ballroom": "Хрустальный бальный зал на всю карточку: ледяные акценты, снегопад и сияние за аватаром.",
+    "throne": "Меняет всю карточку: тронный зал Королевы, ледяная рамка с узорными углами, "
+    "именная плашка, звёздный снег и своя рамка аватара (если не выбрана другая).",
 }
 ICONS = {"night": "card"}
+
+
+def rarity_gem(code):
+    """Камень редкости для лавки и гардероба: обычный, эпический, легендарный."""
+    _, gem, fallback = w.rarity(code)
+    return E("sd_" + gem, fallback)
+
+
+def rarity_tag(code):
+    return f"{rarity_gem(code)} {w.rarity(code)[0]}"
 for key, (name, price, kind) in s.SHOP.items():
     icon = ICONS.get(key, key)
     for prefix, label in (("item", name), ("try", "Примерить"), ("pay", "Купить"), ("wear", "Надеть")):
@@ -152,7 +165,7 @@ async def show(inter, key, stamp="", *, send=None):
         elif key.startswith("pay"):
             if key == "payrings":
                 current = await s.couple(db, g, u)
-                price = 120 if await s.pair_step(db, g, current) >= 4 else 160
+                price = s.rings_price(await s.pair_step(db, g, current))
                 expected = f"{u}.{current[0]}.{current[1]}.{current[2]}.{price}" if current else ""
                 if stamp != expected:
                     notice = "Состав пары или цена изменились. Проверь комплект ещё раз."
@@ -300,7 +313,8 @@ async def show(inter, key, stamp="", *, send=None):
         banner = "pair"
         lines = [
             "**Прикрой меня** · один супруг отвлекает караул, второй бросает, затем меняетесь ролями. "
-            "Четыре хода по очереди снижают цену Колец Зимней луны в лавке со 160 до 120 снежинок.",
+            "Четыре хода по очереди снижают цену Колец Зимней луны в лавке "
+            f"со {s.SHOP['rings'][1]} до {s.RINGS_DISCOUNT} снежинок.",
             "-# Кольца можно получить и бесплатно — за 3 совместных дня «Парного поручения».",
         ]
         if not mar:
@@ -329,9 +343,11 @@ async def show(inter, key, stamp="", *, send=None):
         lines = [f"❄ Твои снежинки · **{balance}**"]
         if item in s.SHOP:
             name, price, kind = s.SHOP[item]
-            if item == "rings" and step == 4:
-                price = 120
+            if item == "rings":
+                price = s.rings_price(step)
             lines.append(f"**{KIND_LABELS[kind]} «{name}»** · {price} ❄")
+            if kind != "pair":
+                lines.append(rarity_tag(item))
             lines.append(DESCRIPTIONS[item])
             actions = [button("try" + item)]
             if rings if kind == "pair" else item in owned:
@@ -350,17 +366,19 @@ async def show(inter, key, stamp="", *, send=None):
         else:
             opts = []
             for code, (name, price, kind) in s.SHOP.items():
-                price = 120 if code == "rings" and step == 4 else price
+                price = s.rings_price(step) if code == "rings" else price
+                grade = "" if kind == "pair" else w.rarity(code)[0] + " · "
                 opts.append(
                     discord.SelectOption(
                         label=name,
                         value=code,
-                        description=f"{KIND_LABELS[kind]} · {price} снежинок",
+                        description=f"{grade}{KIND_LABELS[kind]} · {price} снежинок",
                         emoji=button_emoji("wb_" + ICONS.get(code, code), "❄️"),
                     )
                 )
+                gem = "💍" if kind == "pair" else rarity_gem(code)
                 lines.append(
-                    f"**{KIND_LABELS[kind]}** «{name}» · {price} ❄"
+                    f"{gem} **{KIND_LABELS[kind]}** «{name}» · {price} ❄"
                     + (" · получено" if code in owned or code == "rings" and rings else "")
                 )
             rows.append(
