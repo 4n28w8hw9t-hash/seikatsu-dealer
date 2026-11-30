@@ -109,8 +109,9 @@ bot.tree.add_command(admin)
 
 @bot.tree.error
 async def on_app_error(inter: discord.Interaction, error: app_commands.AppCommandError):
+    # подробности ошибки — только в журнал, игрокам показываем общий текст
     msg = "Нет прав на эту команду" if isinstance(error, app_commands.MissingPermissions) \
-        else f"Ошибка: {error}"
+        else "Что-то пошло не так, попробуй ещё раз"
     print("Ошибка команды:", repr(error))
     try:
         await reply(inter, msg, key=None)

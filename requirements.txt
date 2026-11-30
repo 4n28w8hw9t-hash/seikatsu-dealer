@@ -1,6 +1,6 @@
-discord.py>=2.6
-aiosqlite
-python-dotenv
-Pillow>=10.1
-matplotlib>=3.7
-numpy
+discord.py==2.7.1
+aiosqlite==0.22.1
+python-dotenv==1.2.4
+Pillow==13.0.0
+matplotlib==3.11.2
+numpy==2.5.5

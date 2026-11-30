@@ -1,0 +1,20 @@
+# секреты
+.env
+.env.*
+
+# база и её служебные файлы, бэкапы
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+backups/
+
+# картинки, которые бот рисует сам при запуске
+art_v2/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/

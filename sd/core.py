@@ -82,7 +82,7 @@ async def after_action(inter: discord.Interaction):
             print("Ошибка после действия:", repr(ex))
 
 
-STAFF_COMMANDS = {"админ"}
+STAFF_COMMANDS = {"админ", "эко"}   # ответы скрыты от игроков и работают в любом канале
 PRIVATE_COMMANDS = {"история"}
 
 
