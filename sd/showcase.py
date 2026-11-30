@@ -27,7 +27,7 @@ def badge(key):
             return label,icon,'🎁'
         if ident == "moon_brooch": return "Брошь «Первая зимняя луна»", "wb_moon_brooch", "🌙"
         if ident == "snowball": return "Первый снежок", "wb_snowball", "❄️"
-        if ident == "princess": return "Дар Принцессы", "wb_santa", "🎁"
+        if ident == "princess": return "Дар Принцессы", "wb_princess", "🎁"
         if ident == "rings":
             return "Кольца Зимней луны", "wb_rings", "💍"
         if ident in ("0","1","2","3"):
