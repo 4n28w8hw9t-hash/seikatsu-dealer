@@ -141,7 +141,9 @@ class WinterBallTests(IsolatedAsyncioTestCase):
             self.assertEqual(await inventory(db,g,u), {"shard0"})
             for i in range(1,4):
                 await solve(i,finale)
-            await solve(3,finale)
+            lines, chapter, _ = await solve(3,finale)
+            self.assertEqual(chapter, 4)
+            self.assertIn(guests.EPILOGUE[1], lines)
             self.assertEqual(await w.first(db,"SELECT flakes FROM winter26_players WHERE g=? AND u=?",(g,u)),40)
             for _ in range(2):
                 await guests.workshop(db,g,u,"brooch",None,False,False)
@@ -334,7 +336,11 @@ class WinterBallTests(IsolatedAsyncioTestCase):
         self.assertEqual(keys(await news.news_for(1, w.START - timedelta(days=1))), [])
         self.assertEqual(keys(await news.news_for(1, w.START)), ["stage0"])
         await self.hit(5, w.START, damage=w.GOALS[0])
-        self.assertEqual(keys(await news.news_for(1, w.START)), ["stage0", "victory0"])
+        items = await news.news_for(1, w.START)
+        self.assertEqual(keys(items), ["stage0", "victory0"])
+        self.assertTrue(items[1][2].startswith(news.VICTORY_SCENES[0]))
+        self.assertEqual(news.victory_art(3), w.art_or("defeat3", "victory"))
+        self.assertTrue((w.ART / f"{news.victory_art(3)}.jpg").exists())
         last = w.END - timedelta(days=1)
         self.assertEqual(keys(await news.news_for(1, last)), ["stage3", "victory0", "reveal", "lastcall"])
         self.assertEqual(keys(await news.news_for(1, w.END)), ["end"])

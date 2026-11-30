@@ -210,7 +210,8 @@ async def show(inter, key, stamp="", *, send=None):
     lines = []
     image = None
     if key in ("journal", "clue"):
-        banner, lines = "tracker", story
+        banner = w.art_or("tracker_end", "tracker") if chapter == 4 else "tracker"
+        lines = story
         if choices:
             rows.append([button("clue", label, f"{u}.{chapter}.{i}") for i,label in enumerate(choices)])
         if idx == 1 and used < 5:
@@ -218,7 +219,9 @@ async def show(inter, key, stamp="", *, send=None):
             lines.append(f"Следопыт подносит фонарь к снегу: пар идёт {s.DIRECTIONS[direction]}. Цель следующего броска — **{s.TARGETS[1][direction]}**.")
         rows.append(["wb:siege", "wb:workshop"])
     elif key in ("workshop", "brooch", "engrave"):
-        banner, lines, rows = "jeweler", craft, craft_rows
+        lines, rows = craft, craft_rows
+        done = ["showcase"] in rows   # брошь уже в коллекции — Мирра вручает её
+        banner = w.art_or("jeweler_brooch", "jeweler") if done else "jeweler"
         rows[0][0] = button("trylace", "Примерить рамку")
     elif key in ("siege", "pack") or key.startswith("aim"):
         banner = "siege"

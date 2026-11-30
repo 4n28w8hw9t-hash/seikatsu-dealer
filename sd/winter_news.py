@@ -10,6 +10,23 @@ from .core import bot, bot_channel
 
 COLOR = 0x9FBED9
 REMIND_HOUR = 18
+
+# Короткая сценка к победе над каждым противником (картинка — winter_art/defeat{i}.jpg, если есть).
+VICTORY_SCENES = (
+    "Щит Стража раскалывается по старой трещине. Рыцарь опускается на колено, снимает шлем — "
+    "и впервые за всю осаду улыбается: *«Ворота ваши. Берегите огонь у входа»*.",
+    "Волк больше не рычит. Он садится у колодца, долго смотрит на двор и уходит в лес. "
+    "Наутро у ворот находят его следы: они не убегают, а провожают каждого гостя до самого бала.",
+    "Сани Крампуса намертво вязнут в сугробе. Он ворчит, звенит бубенцами, а потом высыпает "
+    "на снег горсть леденцов: *«Ладно уж. Пусть у этого двора будет праздник»*.",
+    "Последнее зеркало трескается, и метель стихает на полуслове. Королева кладёт корону у ворот: "
+    "*«Вы зажгли фонарь, который я гасила сто зим. Танцуйте — эта ночь ваша»*. Над площадью встаёт полная луна.",
+)
+
+
+def victory_art(i):
+    """Имя арта для победы над i-м противником или None (тогда объявление без картинки)."""
+    return w.art_or(f"defeat{i}", "victory" if i == 3 else None)
 _last_news = 0.0
 _last_scan = None
 
@@ -54,6 +71,7 @@ async def news_for(g, day):
                 items.append((
                     f"victory{i}",
                     f"🏆 Двор победил: {w.BOSSES[i]}",
+                    f"{VICTORY_SCENES[i]}\n\n"
                     f"Набрано **{totals[i]}** урона из {goals[i]}. Все, кто бросал снежки на этой неделе, "
                     f"получили знак «{w.SIGILS[i]}»."
                     + (" Финальный сундук уже можно открыть в **/бал → Подарки**." if i == 3 else ""),
@@ -96,11 +114,14 @@ async def post_news():
         for key, title, text in await news_for(guild.id, day):
             if not await claim(f"winter26_news_{guild.id}_{key}"):
                 continue
+            embed = discord.Embed(title=title, description=text, color=COLOR)
+            extra = {}
+            art = victory_art(int(key[7:])) if key.startswith("victory") else None
+            if art:
+                embed.set_image(url=f"attachment://{art}.jpg")
+                extra["file"] = discord.File(w.ART / f"{art}.jpg", filename=f"{art}.jpg")
             try:
-                await channel.send(
-                    embed=discord.Embed(title=title, description=text, color=COLOR),
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
+                await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none(), **extra)
             except discord.HTTPException as ex:
                 print("Не отправлено объявление бала:", guild.id, key, repr(ex))
 
