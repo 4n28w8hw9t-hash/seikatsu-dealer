@@ -38,7 +38,12 @@ async def journal(db, g, u, day, stamp):
             chapter += 1
         elif stamp.startswith(f"{u}.{chapter}."):
             notice = "След ещё не найден. Перечитай наблюдение Следопыта и попробуй снова."
-    lines = [f"**Журнал Агаты · Четыре осколка зимней луны · {chapter}/4**"]
+    lines = [f"**Журнал Следопыта · Четыре осколка зимней луны · {chapter}/4**"]
+    if not chapter and not notice:
+        lines.append(
+            "-# Каждую неделю бала открывается новая глава. Прочитай наблюдение и выбери, где искать: "
+            "верный ответ даёт осколок и 10 снежинок, ошибиться можно сколько угодно раз."
+        )
     if notice:
         lines.append(notice)
     choices = []

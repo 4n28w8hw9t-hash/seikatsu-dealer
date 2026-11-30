@@ -11,24 +11,6 @@ START, REVEAL, END = date(2026, 12, 15), date(2027, 1, 1), date(2027, 1, 11)
 BOSSES = ("Ледяной Страж", "Лунный Волк", "Крампус", "Королева Метели")
 DATES = ("15–21 декабря", "22–28 декабря", "29 декабря – 4 января", "5–10 января")
 GOALS = (60, 80, 100, 120)
-TACTICS = (
-    (("Расколоть щит", "Отразить выпад"), ("Страж укрылся за ледяным щитом.", "Страж занёс алебарду.")),
-    (("Зажечь фонарь", "Сомкнуть строй"), ("Волк исчез в лунном тумане.", "Стая заходит с флангов.")),
-    (
-        ("Сбить бубенцы", "Разорвать путы"),
-        ("Бубенцы Крампуса зовут подкрепление.", "Ледяные цепи опутали дозор."),
-    ),
-    (
-        ("Рассеять метель", "Разбить зеркало"),
-        ("Королева подняла снежный вихрь.", "Ледяное зеркало питает корону."),
-    ),
-)
-
-
-def stance(day, idx):
-    return ((day - START).days + idx) % 2
-
-
 SIGILS = ("Печать Стража", "Лунный след", "Бубенец Крампуса", "Корона Метели")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS winter26_goals (g INTEGER,boss INTEGER,goal INTEGER, PRIMARY KEY(g,boss));
@@ -60,10 +42,48 @@ CREATE TABLE IF NOT EXISTS snow_items(g INTEGER,u INTEGER,item TEXT,PRIMARY KEY(
 CREATE TABLE IF NOT EXISTS snow_pairs(g INTEGER,a INTEGER,b INTEGER,since INTEGER,step INTEGER DEFAULT 0,PRIMARY KEY(g,a,b,since));
 CREATE TABLE IF NOT EXISTS snow_duels(id INTEGER PRIMARY KEY,g INTEGER,a INTEGER,b INTEGER,phase TEXT,round INTEGER DEFAULT 1,ma INTEGER DEFAULT -1,mb INTEGER DEFAULT -1,sa INTEGER DEFAULT 0,sb INTEGER DEFAULT 0,report TEXT DEFAULT '',expires INTEGER);
 CREATE INDEX IF NOT EXISTS snow_duel_guild ON snow_duels(g,phase,expires);
+CREATE TABLE IF NOT EXISTS snow_duel_rewards(g INTEGER,u INTEGER,day TEXT,PRIMARY KEY(g,u,day));
+CREATE TABLE IF NOT EXISTS winter26_reminders(g INTEGER,u INTEGER,enabled INTEGER DEFAULT 1,last_day TEXT DEFAULT '',PRIMARY KEY(g,u));
 """
+LAST_DAY = END - timedelta(days=1)
+
 
 def today():
     return datetime.now(COURT_TZ).date()
+
+
+def days_left(day):
+    """Сколько дней бала осталось, включая сегодняшний."""
+    return (END - day).days
+
+
+def calendar_lines(day):
+    """Общий календарь бала; текущий пункт отмечен стрелкой."""
+    idx = stage(day)
+    events = [
+        (
+            idx == i,
+            f"**{DATES[i]}** · {i + 1}-я неделя осады — {BOSSES[i]}",
+        )
+        for i in range(4)
+    ]
+    events += [
+        (START <= day < REVEAL, "**15–31 декабря** · запись на Тайного Санту (бесплатно)"),
+        (
+            REVEAL <= day < END,
+            "**1–10 января** · посылки Тайного Санты и Дар Принцессы",
+        ),
+        (
+            day == LAST_DAY,
+            "**10 января** · последний день: лавка закрывается, снежинки сгорают",
+        ),
+        (
+            day >= END,
+            "**С 11 января** · финальный сундук для участников осады "
+            "(откроется раньше, если двор победит Королеву)",
+        ),
+    ]
+    return [("▸ " if now else "◦ ") + text for now, text in events]
 
 
 def stage(day):
@@ -176,27 +196,13 @@ async def act(db, g, u, key, day):
     goals = await targets(db, g)
     totals, mine = await progress(db, g, u)
     wins = sum(bool(n) and t >= goal for n, t, goal in zip(mine, totals, goals))
-    active_only = key in ("strike", "counter", "offer", "pairday", "buy") or key.startswith("answer")
+    active_only = key in ("offer", "pairday") or key.startswith("answer")
     if active_only and idx is None:
         return "Бал проходит с 15 декабря по 10 января по Москве."
-    if key in ("strike", "counter"):
-        technique = int(key == "counter")
-        damage = (10, 15, 20, 25)[idx] + (5 if technique == stance(day, idx) else 0)
-        cur = await db.execute(
-            "INSERT OR IGNORE INTO winter26_raids VALUES(?,?,?,?,?)", (g, u, str(day), idx, damage)
-        )
-        if not cur.rowcount:
-            return "Сегодня ты уже участвовал. Следующий выход в полночь по Москве."
-        await db.execute("UPDATE winter26_players SET flakes=flakes+20 WHERE g=? AND u=?", (g, u))
-        if totals[idx] < goals[idx] <= totals[idx] + damage:
-            return f"Победа двора! Участники получили значок «{SIGILS[idx]}». Тебе +20 снежинок."
-        return "+20 снежинок · " + (
-            f"удар на {damage} урона." if totals[idx] < goals[idx] else "дозор завершён."
-        )
     if key.startswith("answer"):
         cur = await db.execute("INSERT OR IGNORE INTO winter26_games VALUES(?,?,?)", (g, u, str(day)))
         if not cur.rowcount:
-            return "Ты уже решил сегодняшнюю загадку."
+            return "Сегодняшняя загадка уже разгадана. Новая — в полночь по Москве."
         correct = key == "answer" + str(PUZZLES[(day - START).days % len(PUZZLES)][2])
         reward = 20 if correct else 5
         await db.execute("UPDATE winter26_players SET flakes=flakes+? WHERE g=? AND u=?", (reward, g, u))
@@ -223,29 +229,21 @@ async def act(db, g, u, key, day):
             await db.executemany("INSERT OR IGNORE INTO winter26_rings VALUES(?,?)", [(g, a), (g, b)])
             return "Кольца Зимней луны украшают ваш парный профиль."
         return f"Твоя часть поручения выполнена. Совместных дней {days}/3."
-    if key == "buy":
-        cur = await db.execute(
-            "UPDATE winter26_players SET night=1,flakes=flakes-80 WHERE g=? AND u=? AND night=0 AND flakes>=80",
-            (g, u),
-        )
-        return (
-            "Карточка «Северная ночь» теперь твоя."
-            if cur.rowcount
-            else "Карточка уже куплена или не хватает 80 снежинок."
-        )
-    if key in ("hall", "night", "classic", "frost", "crown", "bare"):
-        night = await first(db, "SELECT night FROM winter26_players WHERE g=? AND u=?", (g, u))
+    if key in ("hall", "night", "yard", "classic", "frost", "crown", "bare", "lace", "aurora"):
+        from .snowballs import inventory
+
+        owned = await inventory(db, g, u)
         allowed = {
             "hall": sum(bool(n) for n in mine) >= 3,
-            "night": bool(night),
             "classic": True,
             "frost": any(mine),
             "crown": wins == 4,
             "bare": True,
+            **{k: k in owned for k in ("night", "yard", "lace", "aurora")},
         }
         if not allowed[key]:
-            return "Это оформление ещё предстоит заработать."
-        column = "skin" if key in ("hall", "night", "classic") else "frame"
+            return "Это оформление пока закрыто — условие указано в списке."
+        column = "skin" if key in ("hall", "night", "yard", "classic") else "frame"
         await db.execute(
             f"UPDATE winter26_players SET {column}=? WHERE g=? AND u=?",
             ("" if key in ("classic", "bare") else key, g, u),
@@ -255,10 +253,10 @@ async def act(db, g, u, key, day):
         if day < END and totals[3] < goals[3]:
             return "Сундук откроется после победы над Королевой или по окончании бала."
         if not any(mine):
-            return "Сундук предназначен участникам хотя бы одной битвы."
+            return "Сундук получают те, кто хотя бы раз бросал снежки в осаде."
         cur = await db.execute("UPDATE winter26_players SET chest=1 WHERE g=? AND u=? AND chest=0", (g, u))
         if not cur.rowcount:
-            return "Ты уже получил финальный сундук."
+            return "Финальный сундук уже открыт."
         await coin(db, g, u, 1000, "Сундук Зимней луны")
         return "В сундуке 1 000 монет. Казначей зачислил их на баланс."
     return ""

@@ -223,7 +223,8 @@ async def tick():
     from .season import close_seasons
     from .reminders import send_due
     from .winter_state import deliver_gifts
-    for job in (flush_msgs, deliver_gifts, clean_pending_rooms, clean_rooms, clean_retired_rooms, recover_role_purchases, close_seasons, send_due):
+    from .winter_news import post_news, send_reminders
+    for job in (flush_msgs, deliver_gifts, clean_pending_rooms, clean_rooms, clean_retired_rooms, recover_role_purchases, close_seasons, send_due, post_news, send_reminders):
         try:
             await job()
         except Exception as ex:

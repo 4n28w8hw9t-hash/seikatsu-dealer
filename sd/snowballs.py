@@ -7,6 +7,7 @@ from . import winter_state as w
 
 SHOP = {
     "lace": ("Морозное кружево", 60, "frame"),
+    "night": ("Северная ночь", 80, "skin"),
     "yard": ("Заснеженный двор", 100, "skin"),
     "rings": ("Кольца Зимней луны", 160, "pair"),
     "aurora": ("Северное сияние", 180, "frame"),
@@ -20,8 +21,15 @@ TARGETS = (
 DIRECTIONS = ("слева", "в центре", "справа")
 
 
+DUEL_REWARD = 10
+
+
 async def inventory(db, g, u):
-    return {r[0] for r in await w.rows(db, "SELECT item FROM snow_items WHERE g=? AND u=?", (g, u))}
+    items = {r[0] for r in await w.rows(db, "SELECT item FROM snow_items WHERE g=? AND u=?", (g, u))}
+    # «Северная ночь» хранится флагом с первой версии бала.
+    if await w.first(db, "SELECT night FROM winter26_players WHERE g=? AND u=?", (g, u)):
+        items.add("night")
+    return items
 
 
 async def award(db, g, u, item):
@@ -79,6 +87,8 @@ async def purchase(db, g, u, key, day):
         return f"Для покупки нужно {price} снежинок."
     if kind == "pair":
         await db.executemany("INSERT OR IGNORE INTO winter26_rings VALUES(?,?)", [(g, v) for v in mar[:2]])
+    elif key == "night":
+        await db.execute("UPDATE winter26_players SET night=1 WHERE g=? AND u=?", (g, u))
     else:
         await award(db, g, u, key)
     return f"Покупка получена · {name}."
@@ -115,7 +125,7 @@ async def pack(db, g, u, day):
     if w.stage(day) is None:
         return "Караул выдаёт снег с 15 декабря по 10 января."
     cur = await db.execute("INSERT OR IGNORE INTO snow_baskets(g,u,day) VALUES(?,?,?)", (g, u, str(day)))
-    return "В корзинке пять свежих снежков." if cur.rowcount else "Ты уже слепил сегодняшнюю корзинку."
+    return "В корзинке пять свежих снежков." if cur.rowcount else "Сегодняшняя корзинка уже слеплена."
 
 
 async def throw(db, g, u, day, choice, stamp):
@@ -170,7 +180,7 @@ async def princess(db, g, u, day):
     if not w.REVEAL <= day < w.END:
         return "Принцесса вручает подарок с 1 по 10 января."
     if not await award(db, g, u, "princess"):
-        return "Ты уже распаковал подарок."
+        return "Подарок уже распакован."
     await w.coin(db, g, u, 250, "Новогодний дар Принцессы")
     await db.execute("UPDATE winter26_players SET flakes=flakes+25 WHERE g=? AND u=?", (g, u))
     return "Под лентой — 250 монет, 25 снежинок и праздничный знак!"
@@ -231,10 +241,21 @@ async def duel_move(db, g, u, key, stamp, move, day):
         hb = mb // 3 == ma % 3
         sa += int(ha)
         sb += int(hb)
-        report = f"Раунд {turn} · <@{a}> {'попал' if ha else 'промахнулся'} · <@{b}> {'попал' if hb else 'промахнулся'}."
+        report = f"Раунд {turn} · <@{a}> — {'попадание' if ha else 'промах'} · <@{b}> — {'попадание' if hb else 'промах'}."
         turn += 1
         phase = "done" if turn == 4 else "play"
         ma = mb = -1
+        if phase == "done" and sa != sb:
+            winner = a if sa > sb else b
+            fresh = await db.execute("INSERT OR IGNORE INTO snow_duel_rewards VALUES(?,?,?)", (g, winner, str(day)))
+            if fresh.rowcount:
+                await db.execute("INSERT OR IGNORE INTO winter26_players(g,u) VALUES(?,?)", (g, winner))
+                await db.execute(
+                    "UPDATE winter26_players SET flakes=flakes+? WHERE g=? AND u=?", (DUEL_REWARD, g, winner)
+                )
+                report += f" Победа <@{winner}> · +{DUEL_REWARD} снежинок."
+            else:
+                report += f" Победа <@{winner}>. Награда за дуэль сегодня уже получена."
     await db.execute(
         "UPDATE snow_duels SET phase=?,round=?,ma=?,mb=?,sa=?,sb=?,report=CASE WHEN ?='' THEN report ELSE ? END,expires=? WHERE id=?",
         (phase, turn, ma, mb, sa, sb, report, report, int(time.time()) + 900, ident),

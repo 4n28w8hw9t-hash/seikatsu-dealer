@@ -178,7 +178,7 @@ async def profile(inter: discord.Interaction, участник: discord.Member |
     preview = inter.extras.get("snow_preview")
     if preview in ("lace", "aurora"):
         data["frame"] = preview
-    if preview == "yard":
+    if preview in ("night", "yard"):
         data["skin"] = preview
     data["showcase"] = [(key, *badge(key)) for key in await selection(g, m.id)]
     banners = getattr(bot, "banners", {})

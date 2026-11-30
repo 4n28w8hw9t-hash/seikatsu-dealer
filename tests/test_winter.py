@@ -34,12 +34,22 @@ class WinterBallTests(IsolatedAsyncioTestCase):
                              PRIMARY KEY(guild_id,user_id));
           CREATE TABLE marriages(guild_id,a,b,since);
           CREATE TABLE coin_history(guild_id,user_id,amount,kind,detail,status,role_ref,created);
+          CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
         """
         )
 
     async def act(self, u, action, day, g=1):
         async with core.bot.transaction() as db:
             return await w.act(db, g, u, action, day)
+
+    async def hit(self, u, day, damage=100, g=1):
+        """Точный бросок в осаде без розыгрыша мишени."""
+        await self.act(u, "ball", day, g)
+        await self.db.execute(
+            "INSERT INTO winter26_raids VALUES(?,?,?,?,?) ON CONFLICT(g,u,day) DO UPDATE SET damage=damage+excluded.damage",
+            (g, u, str(day), w.stage(day), damage),
+        )
+        await self.db.commit()
 
     async def test_schedule_rewards_and_duplicate_clicks(self):
         self.assertIsNone(w.stage(w.START - timedelta(days=1)))
@@ -48,12 +58,11 @@ class WinterBallTests(IsolatedAsyncioTestCase):
             [0, 0, 1, 1, 2, 2, 3, 3],
         )
         self.assertIsNone(w.stage(w.END))
-        await self.act(1, "strike", w.START - timedelta(days=1))
+        self.assertIn("15 декабря", await self.act(1, "pairday", w.START - timedelta(days=1)))
         for idx in range(4):
             day = w.START + timedelta(days=idx * 7)
-            await asyncio.gather(self.act(1, "strike", day), self.act(1, "counter", day))
-            for u in range(2, 8):
-                await self.act(u, "strike", day)
+            for u in range(1, 8):
+                await self.hit(u, day)
         totals, mine = await w.progress(self.db, 1, 1)
         self.assertEqual(mine, [1, 1, 1, 1])
         self.assertTrue(all(t >= v for t, v in zip(totals, w.GOALS)))
@@ -62,9 +71,7 @@ class WinterBallTests(IsolatedAsyncioTestCase):
         self.assertEqual(await w.cosmetics(self.db, 1, 1), ("hall", "crown"))
         await asyncio.gather(self.act(1, "claim", w.END), self.act(1, "claim", w.END))
         self.assertEqual(await w.first(self.db, "SELECT sum(amount) FROM coin_history", ()), 1000)
-        self.assertEqual(
-            await w.first(self.db, "SELECT flakes FROM winter26_players WHERE g=1 AND u=1", ()), 80
-        )
+        self.assertIn("уже открыт", await self.act(1, "claim", w.END))
         self.assertEqual(await w.progress(self.db, 2, 1), ([0] * 4, [0] * 4))
 
     async def test_santa_settlement_and_refund(self):
@@ -98,8 +105,19 @@ class WinterBallTests(IsolatedAsyncioTestCase):
             await self.act(1, "answer0", day)
         self.assertEqual(await w.pair_days(self.db, 1, 1, 2, 100), 3)
         self.assertEqual(await w.rows(self.db, "SELECT u FROM winter26_rings ORDER BY u", ()), [(1,), (2,)])
-        await self.act(1, "strike", day)
-        await asyncio.gather(self.act(1, "buy", day), self.act(1, "buy", day))
+        from sd import snowballs as snow
+
+        await self.hit(1, day)
+        self.assertIn("закрыто", await self.act(1, "night", day))
+        await self.db.execute("UPDATE winter26_players SET flakes=80 WHERE u=1")
+        await self.db.commit()
+
+        async def buy():
+            async with core.bot.transaction() as db:
+                return await snow.purchase(db, 1, 1, "night", day)
+
+        await asyncio.gather(buy(), buy())
+        self.assertIn("night", await snow.inventory(self.db, 1, 1))
         await self.act(1, "night", day)
         await self.act(1, "frost", day)
         self.assertEqual(await w.cosmetics(self.db, 1, 1), ("night", "frost"))
@@ -177,6 +195,11 @@ class WinterBallTests(IsolatedAsyncioTestCase):
                 "gifts",
                 "dress",
                 "strike@2020-01-01",
+                "rules",
+                "calendar",
+                "wintertop",
+                "remind",
+                "itemnight",
             ):
                 await menu.menu_action("wb:" + page, inter)
         self.assertEqual((await w.progress(self.db, 1, 3))[1], [0] * 4)
@@ -261,13 +284,32 @@ class WinterBallTests(IsolatedAsyncioTestCase):
             self.assertEqual((result[3], result[7], result[8]), ("done", 3, 0))
             self.assertIsNone(await snow.duel(db, 1, 11))
 
+    async def test_news_and_daily_reminder(self):
+        from sd import winter_news as news
+
+        keys = lambda items: [k for k, *_ in items]
+        self.assertEqual(keys(await news.news_for(1, w.START - timedelta(days=1))), [])
+        self.assertEqual(keys(await news.news_for(1, w.START)), ["stage0"])
+        await self.hit(5, w.START, damage=w.GOALS[0])
+        self.assertEqual(keys(await news.news_for(1, w.START)), ["stage0", "victory0"])
+        last = w.END - timedelta(days=1)
+        self.assertEqual(keys(await news.news_for(1, last)), ["stage3", "victory0", "reveal", "lastcall"])
+        self.assertEqual(keys(await news.news_for(1, w.END)), ["end"])
+        self.assertTrue(await news.claim("winter26_news_1_stage0"))
+        self.assertFalse(await news.claim("winter26_news_1_stage0"))
+        async with core.bot.transaction() as db:
+            self.assertEqual(await news.todo(db, 1, 5, w.START), ["снежки (5 из 5)", "загадка дня"])
+            await db.execute("INSERT INTO snow_baskets(g,u,day,used) VALUES(1,5,?,5)", (str(w.START),))
+            await db.execute("INSERT INTO winter26_games VALUES(1,5,?)", (str(w.START),))
+            self.assertEqual(await news.todo(db, 1, 5, w.START), [])
+
     async def test_free_secret_santa_and_sealed_invitation(self):
         from unittest.mock import AsyncMock
         inter=SimpleNamespace(guild_id=1,user=SimpleNamespace(id=12))
         with patch.object(w,"today",return_value=w.START-timedelta(days=1)), patch.object(winter,"reply",new_callable=AsyncMock) as send:
             for key in ("ball","store","pack","wrap_book","aim0@old","unwrap"):
                 await winter.show(inter,key)
-                self.assertEqual(send.await_args.kwargs["rows"],[["menu"]])
+                self.assertEqual(send.await_args.kwargs["rows"],[["wb:rules","wb:calendar"],["menu"]])
             self.assertEqual(await w.first(self.db,"SELECT count(*) FROM winter26_players",()),0)
         await self.act(1,"wrap_book",w.START)
         await self.act(1,"wrap_rose",w.START)

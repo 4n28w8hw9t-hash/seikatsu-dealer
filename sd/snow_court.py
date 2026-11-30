@@ -44,8 +44,17 @@ NAMES = {
     "store": ("Лавка бала", "flake"),
     "choose": ("Витрина лавки", "card"),
 }
+DESCRIPTIONS = {
+    "lace": "Морозный узор вокруг аватара.",
+    "night": "Северное сияние за портретом и бирюзовые панели профиля.",
+    "yard": "Фон профиля с заснеженными воротами и фонарями.",
+    "rings": "Два кольца за одну покупку — по одному каждому супругу. "
+    "Можно получить и бесплатно: 3 совместных дня «Парного поручения».",
+    "aurora": "Переливы северного сияния вокруг аватара.",
+}
+ICONS = {"night": "card"}
 for key, (name, price, kind) in s.SHOP.items():
-    icon = key
+    icon = ICONS.get(key, key)
     for prefix, label in (("item", name), ("try", "Примерить"), ("pay", "Купить"), ("wear", "Надеть")):
         NAMES[prefix + key] = (label, icon)
 for i in range(3):
@@ -222,7 +231,12 @@ async def show(inter, key, stamp="", *, send=None):
             )
             if idx == 0 and hits and hits % 3 == 0 and previous != u:
                 clue = "Другой игрок расколол щит. Ударь через брешь в любую точку!"
-            lines = [clue, "Бросок приносит 5 снежинок, точный — ещё 3."]
+            lines = [
+                clue,
+                "Бросок приносит 5 снежинок, точный — ещё 3 и урон боссу.",
+                f"-# Если двор наберёт {goals[idx]} урона, все, кто бросал на этой неделе, "
+                f"получат знак «{w.SIGILS[idx]}».",
+            ]
             if idx == 2:
                 lines.append("Три сбитых бубенца спасают подарок для всех участников главы.")
             if totals[idx] >= goals[idx]:
@@ -269,13 +283,15 @@ async def show(inter, key, stamp="", *, send=None):
                 rows.append([button("duels", "Проверить счёт"), button("cancel", token=token)])
         else:
             lines = [
-                "Выбери соперника. У каждого три тайных броска и три укрытия. Дуэль играется своим запасом снега."
+                "**Снежная дуэль** · три раунда. В каждом тайно выбираешь, куда бросить и где укрыться. "
+                "Очко — если твой снежок прилетел туда, где спрятался соперник.",
+                f"Победа приносит {s.DUEL_REWARD} снежинок (один раз в день). Снежки из корзинки не тратятся.",
             ]
             if recent and recent[3] == "done":
                 _, a, b, _, _, _, _, sa, sb, report = recent
                 lines.append(
                     f"{report}\nИтог <@{a}> **{sa} : {sb}** <@{b}> · "
-                    + ("ничья" if sa == sb else f"победил <@{a if sa > sb else b}>")
+                    + ("ничья" if sa == sb else f"победа <@{a if sa > sb else b}>")
                 )
             rows.append(
                 [discord.ui.UserSelect(custom_id="sd:wb:invite", placeholder="Кого вызвать в снежки?")]
@@ -283,7 +299,9 @@ async def show(inter, key, stamp="", *, send=None):
     elif key in ("relay", "step"):
         banner = "pair"
         lines = [
-            "Один отвлекает караул, второй бросает. Затем поменяйтесь ролями, чтобы снизить цену колец со 160 до 120 снежинок."
+            "**Прикрой меня** · один супруг отвлекает караул, второй бросает, затем меняетесь ролями. "
+            "Четыре хода по очереди снижают цену Колец Зимней луны в лавке со 160 до 120 снежинок.",
+            "-# Кольца можно получить и бесплатно — за 3 совместных дня «Парного поручения».",
         ]
         if not mar:
             lines.append("Для совместного выхода нужна пара.")
@@ -295,7 +313,7 @@ async def show(inter, key, stamp="", *, send=None):
             lines.append(f"Шаг {step + 1}/4 · ход <@{uid}>")
             if idx is not None:
                 rows.append([button("step", label, f"{mar[2]}.{step}")])
-        rows.append([button("itemrings")])
+        rows.append([button("itemrings"), "wb:pair"])
     elif key in ("princess", "unwrap"):
         banner = "princessgift"
         lines = [
@@ -314,13 +332,7 @@ async def show(inter, key, stamp="", *, send=None):
             if item == "rings" and step == 4:
                 price = 120
             lines.append(f"**{KIND_LABELS[kind]} «{name}»** · {price} ❄")
-            lines.append(
-                {
-                    "frame": "Рамка для твоего аватара.",
-                    "skin": "Фон всего профиля с заснеженными воротами и фонарями.",
-                    "pair": "Два кольца за одну покупку, по одному каждому супругу.",
-                }[kind]
-            )
+            lines.append(DESCRIPTIONS[item])
             actions = [button("try" + item)]
             if rings if kind == "pair" else item in owned:
                 lines.append("В коллекции.")
@@ -334,7 +346,7 @@ async def show(inter, key, stamp="", *, send=None):
                         f"{u}.{mar[0]}.{mar[1]}.{mar[2]}.{price}" if item == "rings" and mar else "",
                     )
                 )
-            rows.extend([actions, [button("store")]])
+            rows.extend([actions, [button("store")] + (["wb:pair"] if kind == "pair" else [])])
         else:
             opts = []
             for code, (name, price, kind) in s.SHOP.items():
@@ -344,7 +356,7 @@ async def show(inter, key, stamp="", *, send=None):
                         label=name,
                         value=code,
                         description=f"{KIND_LABELS[kind]} · {price} снежинок",
-                        emoji=button_emoji("wb_" + code, "❄️"),
+                        emoji=button_emoji("wb_" + ICONS.get(code, code), "❄️"),
                     )
                 )
                 lines.append(
@@ -354,8 +366,8 @@ async def show(inter, key, stamp="", *, send=None):
             rows.append(
                 [discord.ui.Select(custom_id="sd:wb:choose", placeholder="Выбрать награду", options=opts)]
             )
-            lines.append("**Фон карточки профиля** «Северная ночь» · 80 ❄")
-            rows.append((["wb:buy"] if idx is not None else []) + ["wb:dress", "wb:workshop"])
+            lines.append("-# Лавка открыта до 10 января включительно, потом непотраченные снежинки сгорают.")
+            rows.append(["wb:dress", "wb:workshop"])
     if key == "invite" and match and notice.startswith("<@"):
         _, a, b, _, turn, *_ = match
         try:

@@ -5,38 +5,39 @@ from functools import lru_cache
 from pathlib import Path
 
 import discord
-from PIL import Image, ImageDraw
+from PIL import Image
 
-import art
-
-from . import snow_court, winter_state as w
+from . import snow_court, snowballs as s, winter_state as w
 from .core import _B, _G, _OK, BUTTONS, bot, btn, reply
-from .winter_snow import BANNER_WIDTH, snowfall, winter_px
+from .winter_snow import snowfall
 
 ART = Path(__file__).resolve().parents[1] / "winter_art"
 ACTIONS = {
     "ball": ("Бал зимней луны", "🌙", "ball"),
-    "raid": ("Битва недели", "⚔️", "raid"),
-    "counter": ("Ответный ход", "🛡️", "shield"),
-    "strike": ("В бой", "⚔️", "raid"),
+    "rules": ("Как играть", "📖", "ball"),
+    "calendar": ("Календарь", "📅", "ball"),
+    "remind": ("Напоминания", "🔔", "ball"),
+    "wintertop": ("Зимний топ", "🏆", "crown"),
     "santa": ("Тайный Санта", "🎁", "santa"),
-    "offer": ("Положить подарок", "🎁", "santa"),
-    "shop": ("Лавка", "❄️", "flake"),
-    "buy": ("Северная ночь · 80 ❄", "❄️", "flake"),
     "game": ("Загадка дня", "🃏", "game"),
     "pair": ("Парное поручение", "💍", "rings"),
     "pairday": ("Выполнить свою часть", "💍", "rings"),
     "gifts": ("Мои награды", "🎖️", "crown"),
     "claim": ("Открыть сундук", "🎁", "winter_chest"),
     "dress": ("Оформление", "🖼️", "card"),
+    "classic": ("Дворцовая", "🏰", "card"),
     "hall": ("Лунный зал", "🌙", "card"),
     "night": ("Северная ночь", "🌌", "card"),
-    "classic": ("Дворцовая", "🏰", "card"),
+    "yard": ("Заснеженный двор", "🏔️", "card"),
+    "bare": ("Без рамки", "◯", "frame"),
     "frost": ("Иней", "❄️", "frame"),
     "crown": ("Серебряный венец", "👑", "crown"),
-    "bare": ("Снять рамку", "◯", "frame"),
+    "lace": ("Морозное кружево", "❄️", "frame"),
+    "aurora": ("Северное сияние", "🌌", "frame"),
     "archive": ("Летопись", "📜", "ball"),
 }
+# Кнопки из уже отправленных сообщений прежних версий бала.
+ALIASES = {"raid": "siege", "strike": "siege", "counter": "siege", "shop": "store", "buy": "store", "offer": "santa"}
 for keepsake, (label, icon, _) in w.SANTA.items():
     BUTTONS["wb:wrap_" + keepsake] = (label, "🎁", icon, _B)
 for action, (label, emoji, icon) in ACTIONS.items():
@@ -44,45 +45,31 @@ for action, (label, emoji, icon) in ACTIONS.items():
         label,
         emoji,
         "season_archive" if action == "archive" else "wb_" + icon,
-        _OK if action in ("strike", "offer", "claim") else _B,
+        _OK if action in ("claim", "pairday") else _B,
     )
+for old in ALIASES:
+    BUTTONS["wb:" + old] = ("Бал зимней луны", "🌙", "wb_ball", _B)
 for i in range(3):
     BUTTONS[f"wb:answer{i}"] = ("Ответ", "❄️", "wb_game", _G)
 
-
-@lru_cache(maxsize=12)
-def snow_banner(key):
-    with Image.open(ART / (key + ".jpg")) as image:
-        return snowfall(image)
-
-
-@lru_cache(maxsize=4)
-def raid_card(idx, total, mine, goal):
-    won = total >= goal
-    path = ART / ("victory.jpg" if idx == 3 and won else f"boss{idx}.jpg")
-    img = Image.new("RGB", (BANNER_WIDTH, winter_px(416)), "#101b30")
-    with Image.open(path) as banner:
-        img.paste(banner, (0, 0))
-    d = ImageDraw.Draw(img)
-    label = "Победа двора" if won else "Урон двора"
-    d.text(winter_px(32, 328), f"{label} · {min(total, goal)} / {goal}", font=art._pfont("sc6", winter_px(28)), fill="#d9e7f3")
-    d.text(winter_px(968, 328), f"Твои выходы · {mine}", font=art._pfont("sc6", winter_px(28)), fill="#d9e7f3", anchor="ra")
-    d.rounded_rectangle(winter_px(32, 380, 968, 394), winter_px(7), fill="#26364d", outline="#8099ad")
-    width = round(932 * min(total, goal) / goal)
-    if width:
-        d.rounded_rectangle(winter_px(34, 382, 34 + width, 392), winter_px(5), fill="#a9d8e7")
-    return snowfall(img)
-
-
+SKIN_KEYS = ("classic", "hall", "night", "yard")
+FRAME_KEYS = ("bare", "frost", "crown", "lace", "aurora")
+LOOKS = {
+    "classic": "всегда доступна",
+    "hall": "бросать снежки в осаде в трёх разных неделях",
+    "night": "Лавка бала · 80 ❄",
+    "yard": "Лавка бала · 100 ❄",
+    "bare": "всегда доступно",
+    "frost": "первый бросок снежка в осаде",
+    "crown": "знаки всех четырёх недель осады",
+    "lace": "Лавка бала · 60 ❄",
+    "aurora": "Лавка бала · 180 ❄",
+}
 PAGES = {
-    "strike": "raid",
-    "counter": "raid",
-    "offer": "santa",
     **{"wrap_" + key: "santa" for key in w.SANTA},
-    "buy": "shop",
     "pairday": "pair",
     "claim": "gifts",
-    **{k: "dress" for k in ("hall", "night", "classic", "frost", "crown", "bare")},
+    **{k: "dress" for k in SKIN_KEYS + FRAME_KEYS},
     **{f"answer{i}": "game" for i in range(3)},
 }
 PAIR_TASKS = (
@@ -91,8 +78,104 @@ PAIR_TASKS = (
     "Украсьте ель двумя лунными звёздами.",
 )
 SKINS = {"": "Дворцовая", "hall": "Лунный зал", "night": "Северная ночь", "yard": "Заснеженный двор"}
-FRAMES = {"lace": "Морозное кружево", "aurora": "Северное сияние", "": "без рамки",
-          "frost": "Иней", "crown": "Серебряный венец"}
+FRAMES = {"": "без рамки", "frost": "Иней", "crown": "Серебряный венец",
+          "lace": "Морозное кружево", "aurora": "Северное сияние"}
+RULES = (
+    "**❄ Снежинки** — валюта бала. На них покупают оформление и кольца в **Лавке бала**. "
+    "Лавка работает до 10 января включительно, потом непотраченные снежинки сгорают.",
+    "",
+    "**Каждый день** (всё обновляется в полночь по Москве)",
+    "• **Осада** — 5 снежков. Бросок даёт 5 ❄, точный ещё 3 ❄ и урон боссу. "
+    "Куда целиться, подсказывает строка над целями.",
+    "• **Загадка дня** — верный ответ 20 ❄, неверный 5 ❄.",
+    f"• **Снежная дуэль** — вызови друга. Победа даёт {s.DUEL_REWARD} ❄ один раз в день, снежки не тратятся.",
+    "",
+    "**Раз в неделю**",
+    "• **Босс недели** — весь двор бьёт одного босса. Если общий урон дойдёт до цели, "
+    "каждый, кто бросал на этой неделе, получит знак для витрины.",
+    "• **Журнал Следопыта** — новая глава-загадка, +10 ❄. За четыре главы ювелир сделает брошь.",
+    "",
+    "**Подарки**",
+    "• **Тайный Санта** — до 31 декабря выбери подарок, 1 января получишь подарок от другого гостя. Бесплатно.",
+    "• **Дар Принцессы** — 1–10 января каждый забирает 250 монет и 25 ❄.",
+    "• **Финальный сундук** — 1 000 монет каждому, кто хоть раз бросал снежки в осаде.",
+    "",
+    "**Для пар** — Кольца Зимней луны можно получить бесплатно за 3 дня «Парного поручения» "
+    "или купить в лавке (160 ❄, а после «Прикрой меня» — 120 ❄).",
+)
+
+
+@lru_cache(maxsize=12)
+def snow_banner(key):
+    with Image.open(ART / (key + ".jpg")) as image:
+        return snowfall(image)
+
+
+async def send_page(inter, lines, banner, rows):
+    await reply(
+        inter,
+        embed=discord.Embed(description="\n".join(lines), color=0x9FBED9),
+        image=("winter.gif", await asyncio.to_thread(snow_banner, banner)),
+        rows=rows,
+        nav=False,
+        key=None,
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
+async def reminder_on(g, u):
+    return bool(await w.first(bot.db, "SELECT enabled FROM winter26_reminders WHERE g=? AND u=?", (g, u)))
+
+
+async def info_page(inter, key, day):
+    """Страницы, доступные и до открытия бала: правила, календарь, топ, напоминания."""
+    g, u = inter.guild_id, inter.user.id
+    notice = ""
+    if key == "remind":
+        async with bot.transaction() as db:
+            await db.execute(
+                "INSERT INTO winter26_reminders(g,u,enabled) VALUES(?,?,1) "
+                "ON CONFLICT(g,u) DO UPDATE SET enabled=1-enabled",
+                (g, u),
+            )
+        notice = (
+            "**Напоминания включены.** Если к 18:00 по Москве снежки или загадка дня останутся нетронутыми, "
+            "бот напишет в личные сообщения."
+            if await reminder_on(g, u)
+            else "**Напоминания выключены.**"
+        )
+        key = "rules"
+    rows_back = ["wb:ball", "menu"] if day >= w.START else ["menu"]
+    if key == "rules":
+        lines = ["## Как устроен бал", *RULES]
+        label = "Выключить напоминания" if await reminder_on(g, u) else "Напоминать в ЛС"
+        rows = [["wb:calendar", btn("wb:remind", label)], rows_back]
+        banner = "ball"
+    elif key == "calendar":
+        lines = ["## Календарь бала", *w.calendar_lines(day), "", "-# Все даты — по Москве, новый день начинается в 00:00."]
+        rows = [["wb:rules"], rows_back]
+        banner = "archive"
+    else:
+        result = await w.rows(
+            bot.db,
+            "SELECT u, SUM(damage) d FROM winter26_raids WHERE g=? GROUP BY u HAVING d>0 ORDER BY d DESC, u",
+            (g,),
+        )
+        lines = ["## Зимний топ · урон по боссам"]
+        medals = ("🥇", "🥈", "🥉")
+        for place, (uid, damage) in enumerate(result[:10], 1):
+            lines.append(f"{medals[place - 1] if place <= 3 else f'`{place:>2}`'} <@{uid}> · **{damage}** урона")
+        if not result:
+            lines.append("Пока никто не попал по боссу. Первый точный бросок — шанс оказаться на вершине.")
+        mine = next((i for i, (uid, _) in enumerate(result, 1) if uid == u), None)
+        if mine and mine > 10:
+            lines.append(f"\nТвоё место · **{mine}** из {len(result)} · {result[mine - 1][1]} урона")
+        lines.append("-# Урон идёт только от точных бросков в осаде.")
+        rows = [["wb:siege"] if w.stage(day) is not None else [], rows_back]
+        banner = "siege"
+    if notice:
+        lines.insert(0, notice)
+    await send_page(inter, lines, banner, [r for r in rows if r])
 
 
 async def show(inter, key="ball"):
@@ -101,189 +184,229 @@ async def show(inter, key="ball"):
     g, u = inter.guild_id, inter.user.id
     if g is None:
         return await reply(inter, "Бал проходит на сервере.", nav=False, key=None)
+    key, _, stamp = key.partition("@")
+    key = ALIASES.get(key, key)
+    if key in ("rules", "calendar", "remind", "wintertop"):
+        return await info_page(inter, key, day)
     if day < w.START:
         invitation = discord.Embed(description=(
             "**Глашатай разворачивает грамоту с печатью Принцессы.**\n"
             "«Знатных господ и добрых гостей зовём на Бал зимней луны. В полночь караул отворит врата: "
             "на площади начнётся снежная осада, а в зале зажгут огни и развернут ярмарку даров».\n\n"
-            "**Открытие — 15 декабря в 00:00 по Москве.**"), color=0xC8AB71)
+            "**Открытие — 15 декабря в 00:00 по Москве.**\n"
+            "-# Четыре недели осады, загадки, дуэли, Тайный Санта и подарки. Правила и даты — по кнопкам ниже."),
+            color=0xC8AB71)
         return await reply(inter, embed=invitation, image=("invitation.jpg", str(ART / "invitation.jpg")),
-                           rows=[["menu"]], nav=False, key=None)
-    key, _, stamp = key.partition("@")
-    if key in ("raid", "strike", "counter") and idx is not None:
-        key = "siege"
-    if key == "shop":
-        key = "store"
+                           rows=[["wb:rules", "wb:calendar"], ["menu"]], nav=False, key=None)
     if key in snow_court.NAMES:
         return await snow_court.show(inter, key, stamp, send=reply)
-    expired = key in ("strike", "counter", "answer0", "answer1", "answer2") and stamp != day.isoformat()
+    expired = key.startswith("answer") and stamp != day.isoformat()
     if expired:
-        key = PAGES[key]
+        key = PAGES.get(key, "game")
     async with bot.transaction() as db:
         notice = await w.act(db, g, u, key, day)
         goals = await w.targets(db, g)
         totals, mine = await w.progress(db, g, u)
-        flakes, skin, frame, night, chest = (
-            await w.rows(
-                db, "SELECT flakes,skin,frame,night,chest FROM winter26_players WHERE g=? AND u=?", (g, u)
-            )
+        flakes, skin, frame, chest = (
+            await w.rows(db, "SELECT flakes,skin,frame,chest FROM winter26_players WHERE g=? AND u=?", (g, u))
         )[0]
+        owned = await s.inventory(db, g, u)
         gift = await w.rows(db, "SELECT recipient FROM winter26_gifts WHERE g=? AND u=?", (g, u))
-        wrapped = await w.first(db,"SELECT keepsake FROM winter26_parcels WHERE g=? AND u=?",(g,u),"")
-        received = await w.first(db,"SELECT item FROM snow_items WHERE g=? AND u=? AND item IN ('santa_rose','santa_chime','santa_book')",(g,u),"")
-        mar = await w.rows(db, "SELECT a,b,since FROM marriages WHERE guild_id=? AND (a=? OR b=?)", (g, u, u))
-        pairdays = await w.pair_days(db, g, *mar[0]) if mar else 0
-        played = await w.first(
-            db, "SELECT 1 FROM winter26_games WHERE g=? AND u=? AND day=?", (g, u, str(day))
+        wrapped = await w.first(db, "SELECT keepsake FROM winter26_parcels WHERE g=? AND u=?", (g, u), "")
+        received = await w.first(
+            db,
+            "SELECT item FROM snow_items WHERE g=? AND u=? AND item IN ('santa_rose','santa_chime','santa_book')",
+            (g, u),
+            "",
         )
+        mar = await s.couple(db, g, u)
+        pairdays = await w.pair_days(db, g, *mar) if mar else 0
+        rings = bool(
+            mar and await w.first(db, "SELECT COUNT(*)=2 FROM winter26_rings WHERE g=? AND u IN (?,?)", (g, *mar[:2]))
+        )
+        played = await w.first(db, "SELECT 1 FROM winter26_games WHERE g=? AND u=? AND day=?", (g, u, str(day)))
+        used, _ = await s.basket(db, g, u, day)
+        duel_won = await w.first(db, "SELECT 1 FROM snow_duel_rewards WHERE g=? AND u=? AND day=?", (g, u, str(day)))
     page = PAGES.get(key, key)
     banner = page
     lines, actions = [], []
-    image = None
+    wins = sum(bool(n) and t >= goal for n, t, goal in zip(mine, totals, goals))
     if page == "ball":
-        status = (
-            "До открытия бала · 15 декабря"
-            if day < w.START
-            else "Бал завершён · награды доступны"
-            if idx is None
-            else f"Глава {idx + 1} · {w.BOSSES[idx]}"
-        )
-        lines = [
-            f"**{status}**",
-            "Каждую неделю двор сражается с новым боссом. Первый выход открывает рамку «Иней».",
-            f"❄ Твои снежинки · **{flakes}**",
-        ]
-        if idx is not None:
-            lines.append(
-                f"⚔ Урон двора · **{min(totals[idx], goals[idx])}/{goals[idx]}** · Твои выходы · **{mine[idx]}**"
-            )
-        banner="siege"
-        lines[1]="Слепи пять снежков и помоги двору отстоять крепость. Подсказка караула укажет, куда бросать."
-        actions = [["wb:pack","wb:siege","wb:duels","wb:store"],["archive","game","santa","wb:relay"],["wb:princess","gifts","dress","wb:journal"]]
-    elif page in ("raid", "archive"):
-        if page == "raid" and idx is not None:
-            image = await asyncio.to_thread(raid_card, idx, totals[idx], mine[idx], goals[idx])
+        banner = "siege"
+        if idx is None:
             lines = [
-                "Один выход в день · 20 снежинок. После победы можно присоединиться к дозору и получить знак этой главы."
+                "**Бал завершён.** Спасибо всем, кто держал оборону!",
+                f"Двор победил **{sum(t >= goal for t, goal in zip(totals, goals))} из 4** боссов.",
+                "Финальный сундук и знаки ждут в разделе «Мои награды».",
             ]
-            if totals[idx] >= goals[idx]:
-                actions = [[btn("wb:strike", "В дозор"), "archive", "gifts"]]
-            else:
-                moves, signals = w.TACTICS[idx]
-                lines.insert(0, f"**{signals[w.stance(day, idx)]}** Подходящий приём наносит ещё 5 урона.")
-                actions = [[btn("wb:strike", moves[0]), btn("wb:counter", moves[1])], ["archive", "gifts"]]
+            actions = [["gifts", "dress", "archive", "wintertop"]]
         else:
-            banner = "victory" if totals[3] >= goals[3] else "archive"
-            for i, name in enumerate(w.BOSSES):
-                status = (
-                    "победа"
-                    if totals[i] >= goals[i]
-                    else (
-                        "битва идёт"
-                        if idx == i
-                        else "впереди"
-                        if day < w.START or idx is not None and i > idx
-                        else "цель не достигнута"
-                    )
+            chapter = sum(f"shard{i}" in owned for i in range(4))
+            snow_left = 5 if used < 0 else 5 - used
+            until = w.DATES[idx].split("–")[-1].strip()
+            lines = [
+                f"## Неделя {idx + 1} из 4 · {w.BOSSES[idx]}",
+                f"⚔ Урон двора · **{min(totals[idx], goals[idx])}/{goals[idx]}**"
+                + (" · **победа!**" if totals[idx] >= goals[idx] else f" · бой идёт до {until}"),
+                f"❄ Твои снежинки · **{flakes}** — тратятся в Лавке бала до 10 января",
+                "",
+                "**Сегодня** · обновится в полночь по Москве",
+                ("✅" if snow_left == 0 else "▫️") + f" Осада — снежков осталось {snow_left}/5",
+                ("✅" if played else "▫️") + " Загадка дня",
+            ]
+            if chapter < 4 and chapter <= idx:
+                lines.append(f"▫️ Журнал Следопыта — глава {chapter + 1} ждёт разгадки")
+            lines.append(("✅" if duel_won else "▫️") + f" Снежная дуэль — победа +{s.DUEL_REWARD} ❄")
+            left = w.days_left(day)
+            if left <= 3:
+                lines.append(
+                    f"\n⚠️ **До закрытия лавки {left} дн.** Непотраченные снежинки после 10 января сгорят."
                 )
-                lines.append(f"**{name}** · {w.DATES[i]} · {status} · {min(totals[i], goals[i])}/{goals[i]}")
-            actions = [["gifts"]]
-            if idx is not None:
-                actions[0].insert(0, "raid")
+            lines.append("-# Впервые на балу? Нажми «Как играть».")
+            actions = [
+                ["wb:siege", "game", "wb:journal", "wb:duels"],
+                ["wb:store", "dress", "gifts", "wintertop"],
+                ["santa", "wb:princess", "pair", "wb:relay"],
+                ["rules", "calendar", "archive", "menu"],
+            ]
+    elif page == "archive":
+        banner = "victory" if totals[3] >= goals[3] else "archive"
+        for i, name in enumerate(w.BOSSES):
+            status = (
+                "победа"
+                if totals[i] >= goals[i]
+                else "битва идёт"
+                if idx == i
+                else "впереди"
+                if idx is not None and i > idx
+                else "цель не достигнута"
+            )
+            lines.append(f"**{name}** · {w.DATES[i]} · {status} · {min(totals[i], goals[i])}/{goals[i]}")
+        actions = [["wb:siege", "gifts"] if idx is not None else ["gifts"]]
     elif page == "santa":
         if day < w.REVEAL:
-            lines = ["Выбери, что подарить незнакомцу при дворе. Камеристка вложит в посылку пожелание и скроет имя дарителя.",
-                     "1 января каждый даритель получит выбранный для него коллекционный значок. Его можно выставить в профиле. Участие бесплатное."]
-            for item,(name,_,wish) in w.SANTA.items():
+            lines = [
+                "**Тайный Санта — бесплатный обмен подарками.**",
+                "Выбери один из трёх значков: его получит случайный гость двора. "
+                "А 1 января и тебе придёт подарок от кого-то другого — имя дарителя останется тайной.",
+                "Запись открыта до 31 декабря включительно. Значок можно поставить на витрину профиля.",
+                "",
+            ]
+            for name, _, wish in w.SANTA.values():
                 lines.append(f"**{name}** — «{wish}»")
             if gift:
-                lines.append(f"Под ёлкой лежит **{w.SANTA.get(wrapped,w.SANTA['book'])[0]}**. До полуночи 1 января выбор можно изменить.")
-            actions=[["wb:wrap_"+item for item in w.SANTA]]
+                lines.append(
+                    f"\n✅ Ты в списке. Под ёлкой лежит **{w.SANTA.get(wrapped, w.SANTA['book'])[0]}** — "
+                    "до 31 декабря выбор можно поменять."
+                )
+            actions = [["wb:wrap_" + item for item in w.SANTA]]
         elif received:
-            name,_,wish=w.SANTA[received.removeprefix("santa_")]
-            lines=["**Тебе пришла посылка от "+("Принцессы" if gift and gift[0][0]==u else "Тайного Санты")+"!**",
-                   f"Внутри — **{name}**. В записке написано: «{wish}»", "Значок уже в коллекции. Выбери его на витрине профиля."]
-            actions=[["showcase"]]
+            name, _, wish = w.SANTA[received.removeprefix("santa_")]
+            sender = "Принцессы" if gift and gift[0][0] == u else "Тайного Санты"
+            lines = [
+                f"**Тебе пришла посылка от {sender}!**",
+                f"Внутри — **{name}**. В записке написано: «{wish}»",
+                "Значок уже в коллекции. Выбери его на витрине профиля.",
+            ]
+            actions = [["showcase"]]
         else:
-            lines=["Камеристка вручила новогодние посылки. Запись на обмен закончилась 1 января."]
+            lines = ["Камеристка вручила новогодние посылки. Запись на обмен закончилась 31 декабря."]
     elif page == "game":
         if idx is None:
             lines = ["Дух Метели принимает гостей с 15 декабря по 10 января."]
         else:
             question, answers, _ = w.PUZZLES[(day - w.START).days % len(w.PUZZLES)]
-            lines = [f"**{question}**", "За верный ответ — 20 снежинок, за попытку — 5."]
+            lines = [f"**{question}**", "Верный ответ — 20 снежинок, неверный — 5. Одна попытка в день."]
             if played:
                 lines.append("Следующая загадка откроется в полночь по Москве.")
             else:
                 actions = [[btn(f"wb:answer{i}", a) for i, a in enumerate(answers)]]
     elif page == "pair":
         lines = [
-            "Каждый из супругов выполняет свою часть в один день. Три совместных дня открывают памятные кольца в карточке этой пары.",
-            f"**Совместные дни · {min(pairdays, 3)}/3**",
+            "**Кольца Зимней луны** — парные кольца в карточке пары. Получить их можно тремя путями:",
+            "1. **Бесплатно** — здесь: в один и тот же день оба супруга выполняют свою часть. Нужно 3 таких дня.",
+            "2. В Лавке бала за **160 ❄**.",
+            "3. За **120 ❄**, если пара пройдёт «Прикрой меня» — четыре хода по очереди.",
+            "",
         ]
-        if idx is not None and mar and pairdays < 3:
-            lines.append(PAIR_TASKS[(day - w.START).days % 3])
-            actions = [["pairday"]]
-        if pairdays >= 3:
-            lines.append("💍 Кольца Зимней луны получены.")
-        actions.append(["couple"])
-    elif page == "shop":
-        lines = [
-            f"❄ Твои снежинки · **{flakes}**",
-            "**Северная ночь · 80 снежинок**\nСеверное сияние за портретом персонажа и бирюзовые панели профиля.",
-        ]
-        if night:
-            lines.append("Карточка в коллекции.")
-        actions = [(["buy", "dress"] if idx is not None and not night else ["dress"])]
+        if not mar:
+            lines.append("Парное поручение доступно супругам. Сначала нужен брак при дворе — `/брак`.")
+        elif rings:
+            lines.append("💍 **Кольца Зимней луны уже у вашей пары.**")
+        else:
+            lines.append(f"**Совместные дни · {min(pairdays, 3)}/3**")
+            if idx is not None:
+                lines.append("Сегодняшнее поручение: " + PAIR_TASKS[(day - w.START).days % 3])
+                actions = [["pairday"]]
+        actions.append(["couple", "wb:relay", "wb:itemrings"] if mar else ["wb:itemrings"])
     elif page == "dress":
         banner = "shop"
+        allowed = {
+            "classic": True,
+            "bare": True,
+            "hall": sum(bool(n) for n in mine) >= 3,
+            "frost": any(mine),
+            "crown": wins == 4,
+            **{k: k in owned for k in ("night", "yard", "lace", "aurora")},
+        }
+        worn = {skin or "classic", frame or "bare"}
+
+        def entry(k):
+            mark = "✅" if allowed[k] else "🔒"
+            tail = " · **надето**" if k in worn else ""
+            return f"{mark} {ACTIONS[k][0]} — {LOOKS[k]}{tail}"
+
         lines = [
-            f"Карточка · **{SKINS[skin]}**   |   Рамка · **{FRAMES[frame]}**",
-            "«Иней» — один выход. «Лунный зал» — участие в трёх разных главах. «Серебряный венец» — четыре личных знака победы.",
+            f"Сейчас · карточка **{SKINS.get(skin, skin)}**, рамка **{FRAMES.get(frame, frame)}**",
+            "",
+            "**Фон карточки профиля**",
+            *map(entry, SKIN_KEYS),
+            "",
+            "**Рамка аватара**",
+            *map(entry, FRAME_KEYS),
+            "-# Нажми на открытое оформление, чтобы надеть его.",
         ]
-        actions = [["classic", "hall", "night", btn("wb:wearyard","Заснеженный двор")], ["bare", "frost", "crown", btn("wb:wearlace","Кружево"),btn("wb:wearaurora","Сияние")], ["profile", "shop"]]
+        actions = [
+            [k for k in SKIN_KEYS if allowed[k] and k not in worn],
+            [k for k in FRAME_KEYS if allowed[k] and k not in worn],
+            ["profile", "wb:store"],
+        ]
     elif page == "gifts":
-        lines = [f"❄ **{flakes}** · Глав с твоим участием **{sum(bool(n) for n in mine)}/4**"]
+        lines = [f"❄ **{flakes}** снежинок · недель осады с твоим участием **{sum(bool(n) for n in mine)}/4**", ""]
         for i, mark in enumerate(w.SIGILS):
-            lines.append(("◆" if mine[i] and totals[i] >= goals[i] else "◇") + f" {mark} · {w.BOSSES[i]}")
+            got = mine[i] and totals[i] >= goals[i]
+            lines.append(("◆" if got else "◇") + f" {mark} · {w.BOSSES[i]}" + (" — получен" if got else ""))
+        lines.append("-# Знак недели получают все, кто бросал снежки по боссу, если двор его победил.")
         lines.append(
-            "Финальный сундук · 1 000 монет каждому участнику битвы. Откроется после победы над Королевой или 11 января."
+            "\n**Финальный сундук** · 1 000 монет каждому, кто хоть раз бросал снежки. "
+            "Откроется сразу после победы над Королевой Метели или 11 января."
         )
-        actions = [["dress", "showcase","wb:princess","pair"]]
+        actions = [["dress", "showcase", "wb:princess", "pair"]]
         if not chest and any(mine) and (day >= w.END or totals[3] >= goals[3]):
-            actions[0].append("claim")
+            actions.insert(0, ["claim"])
         if chest:
-            lines.append("Сундук получен.")
+            lines.append("✅ Сундук получен.")
     if expired:
         notice = "Наступил новый день. Выбери действие на обновлённой странице."
     if notice:
         lines.insert(0, f"**{notice}**")
-    actions.append(["menu"] if page == "ball" else ["ball", "menu"])
+    if page != "ball":
+        actions.append(["ball", "menu"])
+    elif idx is None:
+        actions.append(["menu"])
     rows = [
         [("wb:" + item if isinstance(item, str) and item in ACTIONS else item) for item in row]
         for row in actions
+        if row
     ]
     for row in rows:
         for item in row:
-            if isinstance(item, discord.ui.Button) and item.custom_id in {
-                "sd:wb:strike",
-                "sd:wb:counter",
-                "sd:wb:answer0",
-                "sd:wb:answer1",
-                "sd:wb:answer2",
-            }:
+            if isinstance(item, discord.ui.Button) and item.custom_id.startswith("sd:wb:answer"):
                 item.custom_id += "@" + day.isoformat()
-    await reply(
-        inter,
-        embed=discord.Embed(description="\n".join(lines), color=0x9FBED9),
-        image=("winter.gif", image or await asyncio.to_thread(snow_banner, banner)),
-        rows=rows,
-        nav=False,
-        key=None,
-    )
+    await send_page(inter, lines, banner, rows)
 
 
-@bot.tree.command(name="бал", description="Бал зимней луны — битвы, подарки и оформление")
+@bot.tree.command(name="бал", description="Бал зимней луны — осада, загадки, подарки и оформление")
 @discord.app_commands.guild_only()
 async def ball(inter: discord.Interaction):
     await show(inter)
