@@ -29,7 +29,7 @@ async def choose_path(inter: discord.Interaction):
     lvl = level_of(await get_xp(inter.guild_id, inter.user.id))
     fem = is_female(inter.user)
     e = embed("Выбор пути", "От пути зависит твой титул — он растёт вместе с уровнем, а с ним "
-              f"и жалованье за `/работа` (раз в {fmt_time(WORK_COOLDOWN)}).\n"
+              f"и жалованье за `/служба` (раз в {fmt_time(WORK_COOLDOWN)}).\n"
               "Опыт идёт за сообщения и время в голосовых.\n"
               "-# В списке: уровень · титул · жалованье", RED)
     for key, (emo, name, _) in PATHS.items():
@@ -72,7 +72,7 @@ async def pick_path(inter: discord.Interaction, key: str):
                 rows=[["work", "profile"]])
 
 
-@bot.tree.command(name="работа",
+@bot.tree.command(name="служба",
                   description=f"Получить жалованье по своему титулу (раз в {fmt_time(WORK_COOLDOWN)})")
 async def work(inter: discord.Interaction):
     g, uid = inter.guild_id, inter.user.id
