@@ -27,12 +27,23 @@ def cut_green(im):
         return im
     px = np.asarray(im.convert("RGB")).astype(np.float32)
     dominance = px[..., 1] - np.maximum(px[..., 0], px[..., 2])
-    alpha = np.clip((170 - dominance) * 255 / 80, 0, 255)
+    # кромка — до 6 px от чистого фона: там зеленоватые пиксели — это смесь с фоном (шерсть, волосы)
+    # и они делаются полупрозрачными; глубже в фигуре зелень настоящая (остролист) и не трогается
+    background = Image.fromarray(((dominance > 120) * 255).astype(np.uint8))
+    edge = np.asarray(background.filter(ImageFilter.MaxFilter(13))) > 0
+    alpha = np.where(edge, np.clip((130 - dominance) * 255 / 120, 0, 255),
+                     np.clip((170 - dominance) * 255 / 80, 0, 255))
     bg = np.median(px[:8, :8].reshape(-1, 3), axis=0)
     a = np.clip(alpha / 255, 1e-3, 1)[..., None]
     fixed = np.clip(np.where(a < 1, (px - (1 - a) * bg) / a, px), 0, 255)
-    edge = dominance > 40   # зелёный отсвет на краях
-    fixed[..., 1] = np.where(edge, np.minimum(fixed[..., 1], np.maximum(fixed[..., 0], fixed[..., 2])), fixed[..., 1])
+    edge |= dominance > 40
+    r, b = fixed[..., 0], fixed[..., 2]
+    # на кромке зелёный не выше среднего красного и синего: свечение остаётся белёсым, а не бирюзовым
+    cap = np.minimum(np.maximum(r, b), (r + b) / 2 + 10)
+    fixed[..., 1] = np.where(edge, np.minimum(fixed[..., 1], cap), fixed[..., 1])
+    # срезаем 1 px полупрозрачной каймы — в ней сидит оливковый ореол
+    alpha = np.asarray(Image.fromarray(alpha.astype(np.uint8)).filter(ImageFilter.MinFilter(3))
+                       .filter(ImageFilter.GaussianBlur(0.6))).astype(np.float32)
     return Image.fromarray(np.dstack([fixed, alpha]).astype(np.uint8), "RGBA")
 
 
@@ -67,13 +78,18 @@ def _diamond(d, x, y, r, fill):
     d.polygon([(x, y - r), (x + r, y), (x, y + r), (x - r, y)], fill=fill)
 
 
-def compose(char, title, subtitle, bg="plate"):
+def compose(char, title, subtitle, bg="plate", zoom=None):
     img = courtyard() if bg == "courtyard" else plate()
     char = cut_green(char)
     char = char.crop(char.getchannel("A").point(lambda v: 255 if v > 40 else 0).getbbox())
     x0, y0, x1, y1 = CHAR_BOX
-    scale = min((x1 - x0) / char.width, (y1 - y0) / char.height)
+    # высокую фигуру вписываем по ширине и срезаем ноги рамкой (как на старых баннерах — по бёдра);
+    # zoom — во сколько раз крупнее, чем «целиком по высоте», если важное ниже пояса (щит, ладонь)
+    fit_h = (y1 - y0) / char.height
+    scale = min((x1 - x0) * 0.94 / char.width, fit_h * (zoom or 1.6))
+    scale = max(scale, fit_h)
     char = char.resize((round(char.width * scale), round(char.height * scale)), Image.LANCZOS)
+    char = char.crop((0, 0, char.width, min(char.height, y1 - y0 - 6)))   # сверху поле 6 px
     pos = ((x0 + x1 - char.width) // 2, y1 - char.height)
     # мягкая тень за персонажем, чтобы он не «висел» на фоне
     shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -111,9 +127,10 @@ def main():
     p.add_argument("title")
     p.add_argument("subtitle")
     p.add_argument("--bg", choices=("plate", "courtyard"), default="plate")
+    p.add_argument("--zoom", type=float, help="1 — фигура целиком, 1.3 — чуть крупнее; по умолчанию по бёдра")
     a = p.parse_args()
     with Image.open(a.char) as char:
-        compose(char, a.title, a.subtitle, a.bg).save(a.out, quality=92)
+        compose(char, a.title, a.subtitle, a.bg, a.zoom).save(a.out, quality=92)
     print("saved", a.out)
 
 
