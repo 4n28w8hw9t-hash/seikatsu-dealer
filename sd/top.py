@@ -1,4 +1,4 @@
-"""Топ двора (текстом): две вкладки — по уровню и по монетам. У каждой свой персонаж-баннер
+"""Топ двора (текстом): вкладки — по уровню, по монетам и за месяц. У каждой свой персонаж-баннер
 (banners/top_lvl, banners/top_coin; пока их нет — общий баннер «top»)."""
 import discord
 
@@ -9,7 +9,7 @@ from .season import month_window, ranked as season_ranked
 TOP_N = 10
 TABS = {   # вкладка: (столбец, баннер, заголовок, подпись)
     "lvl": ("xp", "top_lvl", "Летопись славы", "Самые опытные при дворе"),
-    "coin": ("balance", "top_coin", "Казна домов", "Богатейшие дома двора"),
+    "coin": ("balance", "top_coin", "Богатство двора", "Самые богатые при дворе"),
     "season": (None, "top_lvl", "Топ за месяц", "Медали для трёх лидеров по итогам месяца"),
 }
 
@@ -126,6 +126,6 @@ def _n(v: int) -> str:
     return f"{v:,}".replace(",", " ")
 
 
-@bot.tree.command(name="топ", description="Лучшие при дворе: по уровню и по монетам")
+@bot.tree.command(name="топ", description="Лучшие при дворе: по уровню, по монетам и за месяц")
 async def top_cmd(inter: discord.Interaction):
     await show_top(inter, "lvl")

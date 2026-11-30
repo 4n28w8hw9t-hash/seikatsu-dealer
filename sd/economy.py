@@ -7,7 +7,7 @@ from discord import app_commands
 
 import art
 from .core import DAILY_REWARD, bot, btn, embed, fmt, fmt_time, iconize, member_name, reply, send_card
-from .core import E, send_panel, send_result, _OK, _G
+from .core import E, num, send_panel, send_result, _OK, _G
 from .achievements import ACHIEVEMENTS, get_stats, unlock
 from .levels import PATHS, WORK_COOLDOWN, get_path, is_female, next_rank, rank_of, title_banner, work_pay, xp_for
 from .top import _ranked
@@ -21,7 +21,7 @@ DAY = 24 * 3600
 async def balance(inter: discord.Interaction, участник: discord.Member | None = None):
     m = участник or inter.user
     u = await bot.get_user(inter.guild_id, m.id)
-    coins = f"{u['balance']:,}".replace(",", " ")
+    coins = num(u["balance"])
     if m.id != inter.user.id:   # чужой кошелёк — только сумма
         return await send_panel(inter, "balance", f"Казна · {m.display_name}",
                                 tiles=[("coin", "Кошелёк", coins, "монет", False)],
@@ -37,10 +37,10 @@ async def balance(inter: discord.Interaction, участник: discord.Member |
              ("gift", "Награда", f"+{DAILY_REWARD}",
               "готово" if d_left <= 0 else f"через {fmt_time(d_left)}", d_left <= 0)]
     if path:
-        tiles.append(("work", "Служба", f"+{pay}",
+        tiles.append(("work", "Работа", f"+{pay}",
                       "готово" if w_left <= 0 else f"через {fmt_time(w_left)}", w_left <= 0))
     else:
-        tiles.append(("work", "Служба", "—", "сначала выбери путь", False))
+        tiles.append(("work", "Работа", "—", "сначала выбери путь", False))
     streak = u["streak"] if now - u["last_daily"] < 2 * DAY else 0
     lines = [("hourglass", f"Серия наград: {streak} дн. подряд" +
               (" · на 7-й день — «Завсегдатай»" if streak < 7 else ""))]
@@ -59,7 +59,7 @@ async def daily(inter: discord.Interaction):
     if left > 0:
         return await send_result(inter, "daily", "Награда ещё не готова",
                                  f"Можно забрать через {fmt_time(left)}",
-                                 "Пока можно сходить на службу или сыграть в монетку.",
+                                 "Пока можно поработать или сыграть в монетку.",
                                  rows=[["work", "coin", "balance"]])
     streak = u["streak"] + 1 if now - u["last_daily"] < 2 * DAY else 1
     from .ledger import record as ledger_record
@@ -73,7 +73,7 @@ async def daily(inter: discord.Interaction):
     left_coins = u["balance"] + DAILY_REWARD
     await send_result(inter, "daily", "🎁 Награда получена",
                       f"+{fmt(DAILY_REWARD)} · серия {streak} дн.",
-                      f"В кошельке: {left_coins:,} · следующая через 24 ч".replace(",", " "),
+                      f"В кошельке: {num(left_coins)} · следующая через 24 ч",
                       rows=[["work", "coin", "balance"]])
 
 
@@ -84,7 +84,7 @@ TRANSFER_MIN = 10
 @bot.tree.command(name="перевод", description="Перевести монеты другому участнику")
 @app_commands.describe(участник="Кому перевести", сумма=f"Сколько монет (от {TRANSFER_MIN})")
 async def transfer(inter: discord.Interaction, участник: discord.Member,
-                   сумма: app_commands.Range[int, 1, 1_000_000_000]):
+                   сумма: app_commands.Range[int, TRANSFER_MIN, 1_000_000_000]):
     g, uid, m = inter.guild_id, inter.user.id, участник
     if m.id == uid:
         return await reply(inter, "Самому себе перевести нельзя", rows=[["balance"]])
@@ -102,7 +102,7 @@ async def transfer(inter: discord.Interaction, участник: discord.Member,
     transfer_icon = E("sd_transfer", "💰")
     await send_result(inter, "balance", f"{transfer_icon} Перевод отправлен",
                       f"{m.display_name} получает {fmt(сумма)}",
-                      f"Осталось у тебя: {left:,}".replace(",", " "), rows=[["balance"]])
+                      f"Осталось у тебя: {num(left)}", rows=[["balance"]])
     # получатель узнаёт о переводе в канале
     try:
         await inter.channel.send(
@@ -142,7 +142,7 @@ async def profile(inter: discord.Interaction, участник: discord.Member |
     def top_cell(ranked, label):
         place = next((i for i, (uid, _) in enumerate(ranked, 1) if uid == m.id), None)
         medal = rank_medals[place - 1] if place and place <= 3 else None
-        value = f"Топ {place} из {len(ranked)}" if place else "—"
+        value = f"#{place} из {len(ranked)}" if place else "—"
         return (label, value, medal)
 
     vmin = s["voice"]
@@ -156,9 +156,9 @@ async def profile(inter: discord.Interaction, участник: discord.Member |
         title = "Путь не выбран"
         nxt_cell = ("Путь", "выбери в /путь")
     data = {"name": m.display_name, "title": title, "level": lvl, "have": have, "need": need,
-            "cells": [("Монеты", f"{s['coins']:,}".replace(",", " ")),
+            "cells": [("Монеты", num(s["coins"])),
                       ("Брак", partner, ring_icon),
-                      ("Жалованье", f"{work_pay(lvl)} / 12 ч" if path else "—"),
+                      ("Жалованье", f"{work_pay(lvl)} / {fmt_time(WORK_COOLDOWN)}" if path else "—"),
                       ("В голосовых", f"{vmin // 60} ч {vmin % 60} мин"),
                       ("Достижения", f"{len(s['ach'])} / {len(ACHIEVEMENTS)}"),
                       nxt_cell,
@@ -174,10 +174,12 @@ async def profile(inter: discord.Interaction, участник: discord.Member |
     data["rings"] = ring_items(await get_rings(g, m.id))
     if await first(bot.db, "SELECT 1 FROM winter26_rings WHERE g=? AND u=?", (g, m.id)):
         data["rings"].append(("Зимняя луна", "wb_rings"))
-    data["skin"], data["frame"] = await cosmetics(bot.db,g,m.id)
+    data["skin"], data["frame"] = await cosmetics(bot.db, g, m.id)
     preview = inter.extras.get("snow_preview")
-    if preview in ("lace","aurora"): data["frame"]=preview
-    if preview=="yard": data["skin"]=preview
+    if preview in ("lace", "aurora"):
+        data["frame"] = preview
+    if preview == "yard":
+        data["skin"] = preview
     data["showcase"] = [(key, *badge(key)) for key in await selection(g, m.id)]
     banners = getattr(bot, "banners", {})
     actions = ["work", "path", "ach", "couple"]
@@ -187,13 +189,15 @@ async def profile(inter: discord.Interaction, участник: discord.Member |
         extras.insert(0, "showcase")
         extras.extend(["ringbook", "wb:dress"])
     rows = [actions, extras, "---", ["menu"]]
-    if preview: rows=[["wb:item"+preview,"wb:store"]]
+    if preview:
+        rows = [["wb:item" + preview, "wb:store"]]
     try:
         png = await asyncio.to_thread(
             art.profile_card, banners.get(title_banner(path, lvl, is_female(m)) or "")
             or banners.get("profile")
             or banners.get("help"), data, avatar)
-        return await reply(inter, "Примерка · оформление можно приобрести в лавке." if preview else None, image=("profile.png", png), rows=rows, nav=False)
+        note = "Примерка · оформление можно приобрести в лавке бала." if preview else None
+        return await reply(inter, note, image=("profile.png", png), rows=rows, nav=False)
     except Exception as ex:
         print("Карточка профиля не нарисована:", repr(ex))
     e = embed(f"Профиль {m.display_name}", f"**{title}** · уровень **{lvl}** · опыт {have} / {need}")

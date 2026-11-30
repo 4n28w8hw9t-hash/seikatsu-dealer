@@ -31,7 +31,7 @@ ACHIEVEMENTS = [
     ("daily30", "Верный двору", "забирать награду 30 дней подряд", "epic", "streak", 30),
     ("champion", "Чемпион арены", "25 побед в дуэлях", "epic", "duels", 25),
     ("designer", "Модельер", "продать свои роли 10 раз", "epic", "sold", 10),
-    ("lvl100", "Вершина", "достичь 100 уровня — Император или Святой", "legendary", "level", 100),
+    ("lvl100", "Вершина", "достичь 100 уровня — высший титул пути", "legendary", "level", 100),
     ("treasurer", "Казначей", "иметь 100 000 монет", "legendary", "coins", 100000),
     ("trendsetter", "Законодатель моды", "одну твою роль купили 25 человек", "legendary", "best", 25),
     ("icon", "Икона стиля", "самая продаваемая роль на сервере (от 5 продаж)", "legendary", "top", 1),
@@ -176,23 +176,6 @@ async def show_achievements(inter, member, *, marriage_only=False):
         card.add_field(name=header, value="\n".join(lines), inline=False)
     card.add_field(name=marriage_title, value=marriage_text, inline=False)
     await send_card(inter, card, "top", rows=[["profile"]])
-
-
-async def change_page(inter, key):
-    _, _, rest = key.partition(":")
-    rarity, _, member_id = rest.partition(":")
-    if rarity not in RARITY or not member_id.isascii() or not member_id.isdecimal() or len(member_id) > 20:
-        return
-    uid = int(member_id)
-    if uid == inter.user.id:
-        member = inter.user
-    else:
-        try:
-            member = inter.guild.get_member(uid) or await inter.guild.fetch_member(uid)
-        except discord.HTTPException:
-            from .core import reply
-            return await reply(inter, "Участник недоступен.", rows=[["ach"]])
-    await show_achievements(inter, member)
 
 
 @bot.tree.command(name="достижения", description="Достижения, прогресс и награды")

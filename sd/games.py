@@ -5,7 +5,8 @@ import random
 import discord
 from discord import app_commands
 
-from .core import ECON_LOCK, bot, button_emoji, card_name, embed, fmt, reply, send_card, send_public
+from .core import ECON_LOCK, bot, button_emoji, card_name, embed, fmt, num, reply, send_public, send_result
+from .levels import gendered
 
 
 # ═════════ Монетка ═════════
@@ -23,15 +24,17 @@ async def coinflip(inter: discord.Interaction, ставка: app_commands.Range[
     if result == выбор.value:
         await bot.add(g, uid, ставка, reason="flip")
         await bot.add(g, uid, 1, "flip_wins")
-        msg, col = f"Выпал **{result}** — ты забираешь **{fmt(ставка * 2)}**! 🎉", discord.Color.green()
+        text = f"🎉 Угадал! Выигрыш: +{fmt(ставка)}"
         key = "coinflip"   # шут с монеткой — он же баннер победы
     else:
         await bot.add(g, uid, -ставка, reason="flip")
-        msg, col = f"Выпал **{result}** — ставка **{fmt(ставка)}** сгорает 😢", discord.Color.red()
+        text = f"😢 Не угадал. Ставка сгорает: −{fmt(ставка)}"
         key = "flip_lose"
     if key not in getattr(bot, "banners", {}):
         key = "lose" if "lose" in getattr(bot, "banners", {}) else "coinflip"
-    await send_card(inter, embed("🪙 Монетка", msg, col), key, rows=[["coin", "balance"]])
+    left = (await bot.get_user(g, uid))["balance"]
+    await send_result(inter, key, f"🪙 Выпал {result}", text, f"В кошельке: {num(left)}",
+                      rows=[["coin", "balance"]])
 
 
 # ═════════ Дуэли ═════════
@@ -109,9 +112,9 @@ class DuelView(discord.ui.View):
             return
         uid = inter.user.id
         if uid == self.a.id:
-            text = f"{self.a.mention} отменил вызов."
+            text = f"{self.a.mention} {gendered(self.a, 'отменил', 'отменила')} вызов."
         elif not self.open and uid == self.b.id:
-            text = f"{self.b.mention} отказался от дуэли с {self.a.mention}."
+            text = f"{self.b.mention} {gendered(self.b, 'отказался', 'отказалась')} от дуэли с {self.a.mention}."
         else:
             return await self._deny(inter, "Отменить может только тот, кто вызвал" if self.open
                                     else "Это не твоя дуэль")
@@ -123,7 +126,7 @@ class DuelView(discord.ui.View):
         if self.message and not getattr(self, "done", False):
             try:
                 text = (f"Никто не принял вызов {self.a.mention}." if self.open
-                        else f"{self.b.mention} не ответил на вызов {self.a.mention}.")
+                        else f"{self.b.mention} не {gendered(self.b, 'ответил', 'ответила')} на вызов {self.a.mention}.")
                 await self.message.edit(view=None, embed=self.card(text, discord.Color.dark_grey()))
             except discord.HTTPException:
                 pass
@@ -134,8 +137,10 @@ class DuelView(discord.ui.View):
                        участник="Кого вызываешь (пусто — принять может любой)")
 async def duel(inter: discord.Interaction, ставка: app_commands.Range[int, 10],
                участник: discord.Member | None = None):
-    if участник and (участник.bot or участник.id == inter.user.id):
-        return await reply(inter, "Так нельзя 🙃")
+    if участник and участник.id == inter.user.id:
+        return await reply(inter, "Вызвать на дуэль самого себя нельзя")
+    if участник and участник.bot:
+        return await reply(inter, "С ботами не сражаются — выбери участника двора")
     me = await bot.get_user(inter.guild_id, inter.user.id)
     if me["balance"] < ставка:
         return await reply(inter, "Недостаточно монет в кошельке")

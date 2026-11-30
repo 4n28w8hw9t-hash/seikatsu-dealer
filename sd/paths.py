@@ -29,7 +29,7 @@ async def choose_path(inter: discord.Interaction):
     lvl = level_of(await get_xp(inter.guild_id, inter.user.id))
     fem = is_female(inter.user)
     e = embed("Выбор пути", "От пути зависит твой титул — он растёт вместе с уровнем, а с ним "
-              "и жалованье за `/работа` (раз в 12 часов).\n"
+              f"и жалованье за `/работа` (раз в {fmt_time(WORK_COOLDOWN)}).\n"
               "Опыт идёт за сообщения и время в голосовых.\n"
               "-# В списке: уровень · титул · жалованье", RED)
     for key, (emo, name, _) in PATHS.items():
@@ -41,6 +41,7 @@ async def choose_path(inter: discord.Interaction):
 
 
 async def pick_path(inter: discord.Interaction, key: str):
+    key, _, confirm = key.partition(":")
     if key not in PATHS:
         return
     g, uid = inter.guild_id, inter.user.id
@@ -53,6 +54,14 @@ async def pick_path(inter: discord.Interaction, key: str):
     if cur and now - changed < PATH_CHANGE_CD:
         return await reply(inter, f"Сменить путь можно через **{fmt_time(PATH_CHANGE_CD - (now - changed))}**",
                            rows=[["path"]])
+    if cur and confirm != "yes":   # смена уже выбранного пути — сначала спросить
+        emo, name, _ = PATHS[key]
+        return await send_result(
+            inter, "path", f"{emo} Перейти в «{name}»?",
+            f"Титул сменится на «{rank_of(level_of(await get_xp(g, uid)), key, is_female(inter.user))}», "
+            "уровень и опыт сохранятся.",
+            f"Следующая смена пути — только через {fmt_time(PATH_CHANGE_CD)}.",
+            rows=[[f"path:{key}:yes", "path"]])
     await bot.set_field(g, uid, path=key, path_changed=now)
     lvl = level_of(await get_xp(g, uid))
     emo, name, _ = PATHS[key]
@@ -63,7 +72,8 @@ async def pick_path(inter: discord.Interaction, key: str):
                 rows=[["work", "profile"]])
 
 
-@bot.tree.command(name="работа", description="Получить жалованье по своему титулу (раз в 12 часов)")
+@bot.tree.command(name="работа",
+                  description=f"Получить жалованье по своему титулу (раз в {fmt_time(WORK_COOLDOWN)})")
 async def work(inter: discord.Interaction):
     g, uid = inter.guild_id, inter.user.id
     path = await get_path(g, uid)
@@ -74,7 +84,7 @@ async def work(inter: discord.Interaction):
     now = int(time.time())
     left = u["last_work"] + WORK_COOLDOWN - now
     if left > 0:
-        return await send_result(inter, "work", "Служба ещё идёт",
+        return await send_result(inter, "work", "Работа ещё не готова",
                                  f"Следующая — через {fmt_time(left)}",
                                  "Пока можно забрать награду или заглянуть в казну.",
                                  rows=[["daily", "balance"]])
@@ -90,7 +100,7 @@ async def work(inter: discord.Interaction):
         await ledger_record(db, g, uid, pay, "work")
     title = rank_of(lvl, path, is_female(inter.user))
     await send_result(inter, title_banner(path, lvl, is_female(inter.user)) or "work",
-                      f"{PATHS[path][0]} Служба окончена",
+                      f"{PATHS[path][0]} Работа выполнена",
                       f"{title} получает жалованье: +{fmt(pay)}",
-                      "Следующая — через 12 ч. Чем выше титул, тем больше жалованье.",
+                      f"Следующая — через {fmt_time(WORK_COOLDOWN)}. Чем выше титул, тем больше жалованье.",
                       rows=[["daily", "balance"]])

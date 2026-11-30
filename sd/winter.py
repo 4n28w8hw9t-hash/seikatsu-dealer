@@ -37,8 +37,8 @@ ACTIONS = {
     "bare": ("Снять рамку", "◯", "frame"),
     "archive": ("Летопись", "📜", "ball"),
 }
-for keepsake,(label,icon,_) in w.SANTA.items():
-    BUTTONS["wb:wrap_"+keepsake]=(label,"🎁",icon,_B)
+for keepsake, (label, icon, _) in w.SANTA.items():
+    BUTTONS["wb:wrap_" + keepsake] = (label, "🎁", icon, _B)
 for action, (label, emoji, icon) in ACTIONS.items():
     BUTTONS["wb:" + action] = (
         label,
@@ -78,7 +78,7 @@ PAGES = {
     "strike": "raid",
     "counter": "raid",
     "offer": "santa",
-    **{"wrap_"+key:"santa" for key in w.SANTA},
+    **{"wrap_" + key: "santa" for key in w.SANTA},
     "buy": "shop",
     "pairday": "pair",
     "claim": "gifts",
@@ -90,9 +90,9 @@ PAIR_TASKS = (
     "Разнесите приглашения в два крыла дворца.",
     "Украсьте ель двумя лунными звёздами.",
 )
-SKINS = {"": "Дворцовая", "hall": "Лунный зал", "night": "Северная ночь"}
-SKINS["yard"]="Заснеженный двор"
-FRAMES = {"lace":"Морозное кружево","aurora":"Северное сияние","": "без рамки", "frost": "Иней", "crown": "Серебряный венец"}
+SKINS = {"": "Дворцовая", "hall": "Лунный зал", "night": "Северная ночь", "yard": "Заснеженный двор"}
+FRAMES = {"lace": "Морозное кружево", "aurora": "Северное сияние", "": "без рамки",
+          "frost": "Иней", "crown": "Серебряный венец"}
 
 
 async def show(inter, key="ball"):
@@ -102,19 +102,20 @@ async def show(inter, key="ball"):
     if g is None:
         return await reply(inter, "Бал проходит на сервере.", nav=False, key=None)
     if day < w.START:
-        invitation=discord.Embed(description=(
+        invitation = discord.Embed(description=(
             "**Глашатай разворачивает грамоту с печатью Принцессы.**\n"
             "«Знатных господ и добрых гостей зовём на Бал зимней луны. В полночь караул отворит врата: "
             "на площади начнётся снежная осада, а в зале зажгут огни и развернут ярмарку даров».\n\n"
-            "**Открытие — 15 декабря в 00:00 по Москве.**"),color=0xC8AB71)
-        return await reply(inter,embed=invitation,image=("invitation.jpg",str(ART/"invitation.jpg")),
-                           rows=[["menu"]],nav=False,key=None)
+            "**Открытие — 15 декабря в 00:00 по Москве.**"), color=0xC8AB71)
+        return await reply(inter, embed=invitation, image=("invitation.jpg", str(ART / "invitation.jpg")),
+                           rows=[["menu"]], nav=False, key=None)
     key, _, stamp = key.partition("@")
-    if key in ("raid","strike","counter") and idx is not None:
+    if key in ("raid", "strike", "counter") and idx is not None:
         key = "siege"
-    if key == "shop": key = "store"
+    if key == "shop":
+        key = "store"
     if key in snow_court.NAMES:
-        return await snow_court.show(inter,key,stamp,send=reply)
+        return await snow_court.show(inter, key, stamp, send=reply)
     expired = key in ("strike", "counter", "answer0", "answer1", "answer2") and stamp != day.isoformat()
     if expired:
         key = PAGES[key]

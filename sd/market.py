@@ -1,4 +1,4 @@
-"""Рынок ролей: игроки создают свои роли, выставляют их на продажу и получают процент."""
+"""Магазин ролей: игроки создают свои роли, выставляют их на продажу и получают процент."""
 import asyncio
 import base64
 import binascii
@@ -10,7 +10,7 @@ import discord
 from discord import app_commands
 
 import art
-from .core import ECON_LOCK, _B, _G, bot, btn, button_emoji, icon_emoji, embed, fmt, member_name, reply, send_card
+from .core import ECON_LOCK, _B, _G, bot, btn, button_emoji, icon_emoji, embed, fmt, member_name, num, reply, send_card
 
 from .ledger import record as ledger_record, role_status
 
@@ -183,7 +183,7 @@ async def show_market(inter: discord.Interaction, state: MarketView | None = Non
         rows_ui.append([discord.ui.Select(
             custom_id=f"sd:mk:pick:{state.token()}", placeholder="Открой роль, чтобы посмотреть цвет",
             options=[discord.SelectOption(label=r["name"][:100], value=str(r["id"]),
-                                          description=f"{r['price']} монет · продаж: {r['sold']}"[:100],
+                                          description=f"{num(r['price'])} монет · продаж: {r['sold']}"[:100],
                                           emoji=button_emoji("tag", "🏷️"))
                      for r in rows])])
     search_icon = button_emoji("role_search", "🔎")
@@ -215,7 +215,7 @@ async def show_for_sale(inter: discord.Interaction, ref: int, state: MarketView 
               f"Продаж: **{r['sold']}**\nЦена: **{fmt(r['price'])}**\n"
               f"Продавец получит: **{fmt(int(r['price'] * SELLER_SHARE))}**",
               discord.Colour(r["color"]))
-    buy = discord.ui.Button(label=f"Купить за {r['price']}", emoji=icon_emoji("🛍️"),
+    buy = discord.ui.Button(label=f"Купить за {num(r['price'])}", emoji=icon_emoji("🛍️"),
                             style=discord.ButtonStyle.success, custom_id=f"sd:mk:buy:{ref}:{state.token()}")
     try:
         png = await asyncio.to_thread(art.role_swatch, r["name"], r["color"])
@@ -450,7 +450,7 @@ async def create_role(inter: discord.Interaction, name: str, color_raw: str):
     await send_card(inter, e, "shop", rows=[["roles", "market"]])
 
 
-@bot.tree.command(name="создать_роль", description=f"Создать свою роль за {ROLE_CREATE_PRICE} монет")
+@bot.tree.command(name="создать_роль", description=f"Создать свою роль за {num(ROLE_CREATE_PRICE)} монет")
 @app_commands.describe(название="Как будет называться роль", цвет="Цвет, например #C0392B")
 async def create_role_cmd(inter: discord.Interaction, название: app_commands.Range[str, 1, NAME_MAX],
                           цвет: str):
@@ -513,8 +513,8 @@ async def inventory_roles(inter: discord.Interaction, filter_key="all", page=0):
     for r in visible:
         tags = ["твоя" if r["owner_id"] == uid else "куплена", "надета" if r["worn"] else "снята"]
         if r["owner_id"] == uid:
-            tags.append(f"в продаже за {r['price']}" if r["price"] is not None else "не продаётся")
-            tags.append(f"продаж: {r['sold']}, заработано: {r['earned']}")
+            tags.append(f"в продаже за {num(r['price'])}" if r["price"] is not None else "не продаётся")
+            tags.append(f"продаж: {r['sold']}, заработано: {num(r['earned'])}")
         lines.append(f"<@&{r['role_id']}> — " + " · ".join(tags))
 
     role_text = "\n".join(lines) if lines else "В этой вкладке пока нет ролей."
@@ -535,8 +535,8 @@ async def inventory_roles(inter: discord.Interaction, filter_key="all", page=0):
                      for r in visible])])
     actions = []
     if total_pages > 1:
-        actions = [inventory_page_button(filter_key, max(page - 1, 0), "Назад", "page_prev", "◀️", disabled=page == 0),
-                   inventory_page_button(filter_key, page + 1, "Дальше", "page_next", "▶️", disabled=page + 1 == total_pages)]
+        actions = [inventory_page_button(filter_key, max(page - 1, 0), "Назад", "page_prev", "⬅️", disabled=page == 0),
+                   inventory_page_button(filter_key, page + 1, "Дальше", "page_next", "➡️", disabled=page + 1 == total_pages)]
     rows.append(actions + ["rolecreate", "market"])
     await send_card(inter, embed("🎒 Инвентарь · Роли", desc), "inv", rows=rows,
                     allowed_mentions=discord.AllowedMentions.none())
@@ -588,7 +588,7 @@ def inventory_view(parts):
 
 def inventory_back(state):
     if state is None:
-        return "roles"
+        return "inventory"
     return discord.ui.Button(label="К списку", emoji=button_emoji("back_to_list", "📖"),
                              custom_id=f"sd:inv:roles:{state[0]}:{state[1]}", style=_G)
 
@@ -625,7 +625,7 @@ async def show_mine(inter: discord.Interaction, ref: int, state=None):
                                          style=discord.ButtonStyle.danger,
                                          custom_id=f"sd:mk:unsell:{ref}{suffix}"))
     e = embed(f"🎭 {r['name']}" + (" ⭐" if own else ""), "\n".join(info), discord.Colour(r["color"]))
-    await send_card(inter, e, "inv", rows=[btn + [back, "inventory"]])
+    await send_card(inter, e, "inv", rows=[btn + [back] + (["inventory"] if state is not None else [])])
 
 
 async def wear(inter: discord.Interaction, ref: int, on: bool, state=None):
@@ -652,9 +652,9 @@ async def set_price(inter: discord.Interaction, ref: int, price: int | None, sta
     if not r or r["owner_id"] != inter.user.id:
         return await reply(inter, "Продавать можно только свою роль", rows=[[inventory_back(state)]])
     if price is not None and not PRICE_MIN <= price <= PRICE_MAX:
-        return await reply(inter, f"Цена — от {PRICE_MIN} до {PRICE_MAX:,}".replace(",", " "),
+        return await reply(inter, f"Цена — от {num(PRICE_MIN)} до {num(PRICE_MAX)}",
                            rows=[[inventory_back(state)]])
-    await bot.db.execute("UPDATE custom_roles SET price=? WHERE id=?", (price, ref))
+    await bot.db.execute("UPDATE custom_roles SET price=? WHERE id=? AND guild_id=?", (price, ref, inter.guild_id))
     await bot.db.commit()
     await show_mine(inter, ref, state)
 

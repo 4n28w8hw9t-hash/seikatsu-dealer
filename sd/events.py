@@ -7,6 +7,7 @@ import discord
 from discord import app_commands
 
 from .core import bot, embed, reply, send_card
+from .levels import gendered
 from .quests import COURT_TZ
 
 GOAL = 40
@@ -62,7 +63,7 @@ async def show(inter, notice="", *, show_help=False):
     elif not active and total >= GOAL:
         lines.append("Для знака не хватило личного вклада.")
     if active and show_help:
-        lines.extend(("", "**Чем помочь двору**", "Служба и ежедневная награда дают по одному вкладу."))
+        lines.extend(("", "**Чем помочь двору**", "Работа и ежедневная награда дают по одному вкладу."))
         rows.append(["work", "daily"])
     elif active and not rows:
         rows.append(["event:help"])
@@ -90,7 +91,7 @@ async def claim(inter):
         g, uid = inter.guild_id, inter.user.id
         total, personal, claimed = await event_progress(db, g, month, uid)
         if claimed:
-            notice = "Ты уже забрал памятный знак."
+            notice = f"Ты уже {gendered(inter.user, 'забрал', 'забрала')} памятный знак."
         elif total < GOAL or personal < PERSONAL_GOAL:
             notice = "Для знака нужны общий и личный вклад."
         else:

@@ -19,12 +19,12 @@ PATHS = {
                             "Архиепископ", "Верховный архиепископ", "Патриарх", "Кардинал",
                             "Легат", "Святой"]),
 }
-# женские титулы — для тех, у кого роль «Девушка»
+# женские титулы — для тех, у кого роль «Дама» (см. is_female)
 PATHS_FEMALE = {
     "noble": ["Йонкфрау", "Оруженосица", "Дама-рыцарь", "Баронесса", "Виконтесса", "Графиня",
               "Маркиза", "Герцогиня", "Принцесса", "Королева", "Императрица"],
     "faith": ["Министрантка", "Аколитка", "Диаконисса", "Жрица", "Настоятельница", "Аббатиса",
-              "Верховная аббатиса", "Матриарх", "Кардинал", "Легат", "Святая"],
+              "Верховная аббатиса", "Матриарх", "Верховная жрица", "Пророчица", "Святая"],
 }
 # по каким ролям бот понимает пол (название роли, регистр не важен); без роли — мужские титулы
 FEMALE_ROLES = {"девушка"}
@@ -38,6 +38,7 @@ WORK_COOLDOWN = 12 * 3600    # работать можно раз в 12 часо
 PATH_CHANGE_CD = 7 * 86400   # сменить путь можно раз в неделю
 # уровни, на которых меняется титул — на них бот пишет в чат
 RANK_LEVELS = [i * RANK_STEP for i in range(1, len(WORK_PAY))]
+msg_pending: dict[tuple[int, int], int] = {}   # сообщения, ещё не записанные в users.msgs
 
 
 def tier_of(level: int) -> int:
@@ -53,6 +54,11 @@ def is_female(member) -> bool:
         return FEMALE_ROLE_ID in ids and MALE_ROLE_ID not in ids
     names = {r.name.strip().lower() for r in roles}
     return bool(names & FEMALE_ROLES) and not names & MALE_ROLES
+
+
+def gendered(member, male: str, female: str) -> str:
+    """Слово в нужном роде: gendered(m, "забрал", "забрала")."""
+    return female if is_female(member) else male
 
 
 def titles(path: str, female: bool = False) -> list[str]:
@@ -112,14 +118,16 @@ async def get_xp(guild_id: int, user_id: int) -> int:
     return (await cur.fetchone())[0] or 0
 
 
-async def add_xp(guild_id: int, user_id: int, amount: int, *, voice_at=None) -> int | None:
-    """Начисляет опыт игроку и его паре. Возвращает новый уровень, если на нём меняется титул."""
+async def add_xp(guild_id: int, user_id: int, amount: int, *, voice_at=None, msgs: int = 0) -> int | None:
+    """Начисляет опыт игроку и его паре (и накопленный счётчик сообщений).
+    Возвращает новый уровень, если на нём меняется титул."""
     from .season import record as record_season
     async with bot.transaction() as db:
         await bot.ensure_user(db, guild_id, user_id)
         async with db.execute("SELECT xp FROM users WHERE guild_id=? AND user_id=?", (guild_id, user_id)) as cur:
             old = (await cur.fetchone())[0] or 0
-        await db.execute("UPDATE users SET xp=xp+? WHERE guild_id=? AND user_id=?", (amount, guild_id, user_id))
+        await db.execute("UPDATE users SET xp=xp+?, msgs=msgs+? WHERE guild_id=? AND user_id=?",
+                         (amount, msgs, guild_id, user_id))
         await db.execute("UPDATE marriages SET xp=xp+? WHERE guild_id=? AND (a=? OR b=?)",
                          (amount, guild_id, user_id, user_id))
         await record_season(db, guild_id, user_id, amount)
@@ -138,12 +146,13 @@ async def on_message(message: discord.Message):
     if message.author.bot or not message.guild:
         return
     key = (message.guild.id, message.author.id)
-    await bot.add(*key, 1, "msgs")
+    # счётчик сообщений копится в памяти и пишется вместе с опытом (или раз в минуту в tick)
+    msg_pending[key] = msg_pending.get(key, 0) + 1
     now = time.time()
     if now - bot.msg_cd.get(key, 0) < MSG_COOLDOWN:
         return
     bot.msg_cd[key] = now
-    lvl = await add_xp(*key, random.randint(*XP_MSG))
+    lvl = await add_xp(*key, random.randint(*XP_MSG), msgs=msg_pending.pop(key, 0))
     from .achievements import unlock, unlocked_text
     new = await unlock(*key)
     out = bot_channel(message.guild) or message.channel   # объявления — в канал бота
@@ -173,6 +182,14 @@ async def announce_title(guild, member, lvl, out):
         clog(guild, "Титул", f"{member.display_name} — {title}",
              f"👑 {member.mention} достигает **{lvl} уровня** и получает титул **{title}**.",
              title_banner(path, lvl, fem))
+
+
+async def flush_msgs():
+    """Дописывает в базу сообщения, отправленные в кулдаун опыта."""
+    pending = list(msg_pending.items())
+    msg_pending.clear()
+    for (guild_id, user_id), n in pending:
+        await bot.add(guild_id, user_id, n, "msgs")
 
 
 @tasks.loop(minutes=1)
@@ -206,7 +223,7 @@ async def tick():
     from .season import close_seasons
     from .reminders import send_due
     from .winter_state import deliver_gifts
-    for job in (deliver_gifts, clean_pending_rooms, clean_rooms, clean_retired_rooms, recover_role_purchases, close_seasons, send_due):
+    for job in (flush_msgs, deliver_gifts, clean_pending_rooms, clean_rooms, clean_retired_rooms, recover_role_purchases, close_seasons, send_due):
         try:
             await job()
         except Exception as ex:

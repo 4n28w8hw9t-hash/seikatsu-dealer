@@ -25,8 +25,13 @@ DATA_DIR = os.getenv("DATA_DIR", ".")  # на хостинге — постоя�
 os.makedirs(DATA_DIR, exist_ok=True)
 DB_PATH = os.getenv("DB_PATH") or os.path.join(DATA_DIR, "economy.db")
 
+def num(n: int) -> str:
+    """Число с пробелами между разрядами: 10 000."""
+    return f"{n:,}".replace(",", " ")
+
+
 def fmt(n: int) -> str:
-    return f"{n:,}".replace(",", " ") + " " + E("sd_coin", CURRENCY)
+    return num(n) + " " + E("sd_coin", CURRENCY)
 
 
 def fmt_time(sec: int) -> str:
@@ -120,6 +125,8 @@ BUTTONS = {
     "work": ("Работа", "⚒️", "work", _OK),
     "path:noble": ("Знать", "👑", "noble", _B),
     "path:faith": ("Вера", "✝️", "faith", _B),
+    "path:noble:yes": ("Да, перейти в знать", "👑", "noble", _R),
+    "path:faith:yes": ("Да, перейти в веру", "✝️", "faith", _R),
     "balance": ("Баланс", "💰", "coin", _G),
     "daily": ("Награда", "🎁", "gift", _OK),
     "coin": ("Монетка", "🪙", "flip", _R),
@@ -142,8 +149,8 @@ BUTTONS = {
     "history": ("История", "📒", "history", _B),
     "pairquest": ("Поручение пары", "📜", "pair_quest", _B),
     "pairquest:claim": ("Забрать опыт", "🎁", "pair_xp_claim", _OK),
-    "top:season": ("За месяц", "🏅", "season_top", _B),
-    "showcase": ("Витрина", "🏅", "showcase", _B),
+    "top:season": ("За месяц", "📅", "season_top", _B),
+    "showcase": ("Витрина", "🖼️", "showcase", _B),
     "inv:rings": ("Кольца", "💍", "ring", _B),
     "quests": ("Поручения", "📜", "quest_book", _B),
     "quests:reminder": ("Напоминание", "🔔", "quest_reminder", _G),
@@ -153,7 +160,7 @@ BUTTONS = {
     "event:help": ("Чем помочь", "📜", "quest_book", _B),
     "season:archive": ("Архив сезонов", "📖", "season_archive", _G),
     "quests:claim": ("Забрать награду", "🎁", "quest_reward_claim", _OK),
-    "anniversary": ("Годовщина", "🏅", "anniversary", _B),
+    "anniversary": ("Годовщина", "🎂", "anniversary", _B),
     "anniversary:celebrate": ("Отпраздновать", "🎉", "win", _OK),
     "rolecreate": ("Создать роль", "✨", "role_create", _OK),
     "help": ("Помощь", "❓", "help", _G),
@@ -820,6 +827,7 @@ async def on_guild_join(guild: discord.Guild):
     ch = welcome_channel(guild)
     if ch is None:
         return
+    from .levels import WORK_COOLDOWN
     e = discord.Embed(
         title="🥀 Двор открыт",
         description=(
@@ -828,8 +836,8 @@ async def on_guild_join(guild: discord.Guild):
             "**С чего начать**\n"
             "📜 `/меню` — всё кнопками\n"
             "👑 `/путь` — знать или вера: титул растёт с уровнем\n"
-            "⚒️ `/работа` — жалованье по титулу раз в 12 часов\n"
-            "🎁 `/награда` — 100 монет раз в сутки\n"
+            f"⚒️ `/работа` — жалованье по титулу раз в {fmt_time(WORK_COOLDOWN)}\n"
+            f"🎁 `/награда` — {num(DAILY_REWARD)} монет раз в сутки\n"
             "👤 `/профиль` — уровень, опыт, пара и достижения\n"
             "🪙 `/монетка` — орёл или решка, x2\n"
             "⚔️ `/дуэль` — сразиться с кем-то на монеты\n"

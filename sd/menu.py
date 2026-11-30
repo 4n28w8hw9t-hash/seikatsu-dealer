@@ -6,9 +6,9 @@ import discord
 from discord import app_commands
 
 from .core import wrong_channel, E, card_name, BUTTONS, DAILY_REWARD, after_action, ECON_LOCK, RED, bot, fmt, reply, send_card, too_fast
-from .core import btn, button_emoji, fmt_time, member_name, send_panel, _OK, _G
+from .core import btn, button_emoji, fmt_time, member_name, num, send_panel, _OK, _G
 from .achievements import (
-    ACHIEVEMENTS, achievements, change_page as change_achievements, get_stats, show_achievements,
+    ACHIEVEMENTS, achievements, get_stats, show_achievements,
 )
 from .economy import DAY, balance, daily, profile
 from .games import coinflip, duel
@@ -29,30 +29,31 @@ async def help_cmd(inter: discord.Interaction):
     )
     e.add_field(name=f"{E('sd_gift', '🎁')} Монеты", inline=False,
                 value=f"`/награда` — {DAILY_REWARD} монет раз в 24 часа\n"
-                      "`/баланс` — сколько у тебя монет\n"
+                      "`/баланс` — сколько у тебя монет · `/история` — выписка операций\n"
                       "`/перевод @участник сумма` — отправить монеты другому")
     e.add_field(name=f"{E('sd_flip', '🎲')} Игры", inline=False,
                 value="`/монетка` — угадал сторону: x2, нет — ставка сгорает\n"
                       "`/дуэль ставка [@участник]` — ставка с каждого, победитель забирает всё; без участника принять может любой")
     e.add_field(name=f"{E('sd_profile', '👤')} Профиль", inline=False,
                 value="`/путь` — знать или вера: от пути и уровня зависит титул\n"
-                      "`/работа` — жалованье по титулу раз в 12 часов\n"
+                      f"`/работа` — жалованье по титулу раз в {fmt_time(WORK_COOLDOWN)}\n"
                       "`/профиль` — титул, уровень, опыт, баланс, пара, достижения\n"
                       "`/достижения` — все достижения с редкостью и наградами\n"
-                      "`/топ` — лучшие при дворе по уровню и по монетам\n"
+                      "`/топ` — лучшие по уровню, по монетам и за месяц · `/витрина` — достижения в профиле\n"
+                      "`/поручения` — недельные задания · `/событие` — общая цель двора\n"
                       "Опыт идёт за сообщения и время в голосовых.")
     e.add_field(name=f"{E('sd_ring', '💍')} Брак", inline=False,
                 value="`/кольца` — купить кольцо · `/брак @участник` — предложение\n"
                       "`/пара` — профиль брака и лав-рума · `/развод`\n"
+                      "`/поручение_пары` — задание на двоих · `/годовщина` — праздник пары\n"
                       f"`/название_румы` — своё название лав-румы за {fmt(marriage.ROOM_RENAME_PRICE)}")
     e.add_field(name=f"{E('sd_inv', '🎭')} Роли", inline=False,
-                value=f"`/создать_роль` — своя роль за {market.ROLE_CREATE_PRICE:,} монет ".replace(",", " ")
+                value=f"`/создать_роль` — своя роль за {num(market.ROLE_CREATE_PRICE)} монет "
                       + f"(до {market.ROLE_LIMIT} штук)\n"
-                      "`/инвентарь` — сколько у тебя ролей и колец\n"
-                      "`/роли` — надеть, снять, выставить на продажу\n"
+                      "`/инвентарь` (или `/роли`) — твои роли и кольца: надеть, снять, выставить на продажу\n"
                       f"`/магазин` — купить роль; создатель получает {round(market.SELLER_SHARE * 100)}% с продажи")
     e.add_field(name="🌙 Бал зимней луны", value="`/бал` — расписание боссов, Тайный Санта и зимние награды", inline=False)
-    e.set_footer(text="Админам: /эко — управление монетами")
+    e.set_footer(text="Всё меню кнопками: /меню · Админам: /эко и /админ")
     await send_card(inter, e, "help")
 
 
@@ -61,7 +62,7 @@ MENU_ROWS = [
     "---", "### {sd_profile} Профиль", ["profile", "path", "work", "ach", "top"],
     "---", "### {sd_coin} Монеты", ["balance", "daily", "coin"],
     "---", "### {sd_couple} Брак", ["couple", "rings", "loveroom"],
-    "---", "### {sd_inv} Роли", ["inventory", "market", "roles", "rolecreate"],
+    "---", "### {sd_inv} Роли", ["inventory", "market", "rolecreate"],
     "---", ["help"],
 ]
 # окно с вводом: (заголовок, подпись поля, подсказка)
@@ -79,23 +80,22 @@ SECTIONS = [
     ("season:archive", "Архив сезонов", "Итоги прошлых месяцев"),
     ("history", "История монет", "Личная выписка из Казны"),
     ("path", "Путь и титул", "Знать или Вера, следующее звание"),
-    ("top", "Топ двора", "Лучшие по уровню и по монетам"),
+    ("top", "Топ двора", "По уровню, по монетам и за месяц"),
     ("ach", "Достижения", "Награды за успехи"),
     ("coin", "Монетка", "Орёл или решка, выигрыш x2"),
     ("duel", "Дуэль", "Открытый вызов — принять может любой"),
     ("couple", "Брак", "Профиль брака, лав-рума и достижения"),
     ("rings", "Магазин колец", "Посмотреть и купить кольца"),
     ("loveroom", "Лав-рума", "Открыть комнату для двоих"),
-    ("market", "Рынок ролей", "Роли, созданные игроками"),
-    ("roles", "Мои роли", "Надеть, снять, продать"),
-    ("rolecreate", "Создать роль", "Своя роль за 10 000"),
+    ("market", "Магазин ролей", "Роли, созданные игроками"),
+    ("rolecreate", "Создать роль", f"Своя роль за {num(market.ROLE_CREATE_PRICE)}"),
     ("help", "Помощь", "Все команды"),
 ]
 
 
 def short_time(sec: int) -> str:
     h, m = divmod(max(0, int(sec)) // 60, 60)
-    return f"{h}ч" if h else f"{max(1, m)}м"
+    return f"{h} ч" if h else f"{max(1, m)} мин"
 
 
 def sections_select() -> discord.ui.Select:
@@ -128,15 +128,15 @@ async def dashboard(inter: discord.Interaction):
         bar = (have / max(1, need), f"Опыт до {lvl + 1} уровня", f"{have} / {need}")
     d_left = u["last_daily"] + DAY - now
     w_left = u["last_work"] + WORK_COOLDOWN - now
-    tiles = [("coin", "Кошелёк", f"{s['coins']:,}".replace(",", " "), "монет", False)]
+    tiles = [("coin", "Кошелёк", num(s["coins"]), "монет", False)]
     tiles.append(("gift", "Награда", "Готово", "забери сейчас", True) if d_left <= 0
-                 else ("gift", "Награда", fmt_time(d_left).replace(" мин", " м"), "до награды", False))
+                 else ("gift", "Награда", fmt_time(d_left), "до награды", False))
     if not path:
-        tiles.append(("work", "Служба", "—", "сначала выбери путь", False))
+        tiles.append(("work", "Работа", "—", "сначала выбери путь", False))
     elif w_left <= 0:
-        tiles.append(("work", "Служба", "Готово", f"жалованье {work_pay(lvl)}", True))
+        tiles.append(("work", "Работа", "Готово", f"жалованье {work_pay(lvl)}", True))
     else:
-        tiles.append(("work", "Служба", fmt_time(w_left).replace(" мин", " м"),
+        tiles.append(("work", "Работа", fmt_time(w_left),
                       f"жалованье {work_pay(lvl)}", False))
     mar = s["marriage"]
     if mar:
@@ -144,7 +144,7 @@ async def dashboard(inter: discord.Interaction):
         days = max(0, (now - (mar["since"] or now)) // 86400)
         lines = [("couple", f"Брак: {await member_name(inter.guild, other)} · вместе {days} дн.")]
     else:
-        lines = [("ring", "Пары пока нет — кольцо можно купить в разделе «Кольца»")]
+        lines = [("ring", "Пары пока нет — кольцо можно купить в разделе «Магазин колец»")]
     todo = [(s.get(stat, 0) / need, name, s.get(stat, 0), need)
             for k, name, _, _, stat, need in ACHIEVEMENTS if k not in s["ach"]]
     ach = f"Достижения {len(s['ach'])} из {len(ACHIEVEMENTS)}"
@@ -190,8 +190,6 @@ async def menu_action(key: str, inter: discord.Interaction, n: int = 0, side: st
         await achievements.callback(inter, None)
     elif key == "ach:marriage":
         await show_achievements(inter, inter.user, marriage_only=True)
-    elif key.startswith("ach:"):
-        await change_achievements(inter, key)
     elif key in ("top", "top:lvl"):
         await top.show_top(inter, "lvl")
     elif key in ("top:coin", "top:season"):
@@ -360,7 +358,7 @@ async def on_interaction(inter: discord.Interaction):
         side = str(vals[0])
     registered = key.partition("@")[0] if key.startswith("wb:") else key
     if (registered not in BUTTONS and key not in ("inv:filter", "anniversary:pick", "showcase:save", "showcase:toggle", "showcase:more", "showcase:clear")
-            and not key.startswith(("mk:", "inv:roles:", "history:", "season:archive:", "ach:"))):
+            and not key.startswith(("mk:", "inv:roles:", "history:", "season:archive:"))):
         return
     try:
         if await wrong_channel(inter):
@@ -399,7 +397,7 @@ def menu_page() -> dict:
     """Общая панель меню (для канала): баннер, быстрые кнопки и список разделов."""
     e = discord.Embed(
         title="Двор Seikatsu — меню",
-        description=("Профиль и инвентарь всегда под рукой. В меню — монеты, награда, служба и прогресс.\n"
+        description=("Профиль и инвентарь всегда под рукой. В меню — монеты, награда, работа и прогресс.\n"
                      "-# Командами остались действия с другим игроком: "
                      "`/перевод`, `/дуэль` и `/брак`."),
         color=RED)

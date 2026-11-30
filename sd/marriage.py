@@ -7,9 +7,9 @@ import discord
 from discord import app_commands
 
 import art
-from .core import ECON_LOCK, E, bot, bot_channel, button_emoji, card_name, embed, fmt, member_name, reply, send_card, send_public
+from .core import BUTTONS, ECON_LOCK, E, bot, bot_channel, button_emoji, card_name, embed, fmt, member_name, num, reply, send_card, send_public
 from .ledger import record as ledger_record
-from .levels import level_of, xp_for
+from .levels import gendered, level_of, xp_for
 
 # кольцо: (название, цена, эмодзи). Предложение делается лучшим из купленных колец.
 RINGS = {
@@ -17,6 +17,9 @@ RINGS = {
     "gold": ("Золотое кольцо", 1500, "💛"),
     "ruby": ("Кольцо с рубином", 5000, "❤️"),
 }
+for _key, (_, _price, _) in RINGS.items():   # цена на кнопке всегда из RINGS
+    _label, *_rest = BUTTONS[f"ring:{_key}"]
+    BUTTONS[f"ring:{_key}"] = (f"{_label.split(' · ')[0]} · {num(_price)}", *_rest)
 
 
 def ring_emo(key: str) -> str:
@@ -249,7 +252,7 @@ def other_of(mar: dict, uid: int) -> int:
 
 
 # ═════════ Кольца ═════════
-@bot.tree.command(name="кольца", description="Лавка колец для предложения руки и сердца")
+@bot.tree.command(name="кольца", description="Магазин колец для предложения руки и сердца")
 async def rings_shop(inter: discord.Interaction):
     owned = await get_rings(inter.guild_id, inter.user.id)
     mar = await get_marriage(inter.guild_id, inter.user.id)
@@ -263,7 +266,7 @@ async def rings_shop(inter: discord.Interaction):
                      (" · **есть в коллекции**" if has else ""))
         if not has:
             available.append(f"ring:{k}")
-    e = embed("💍 Лавка колец", "\n".join(lines) +
+    e = embed("💍 Магазин колец", "\n".join(lines) +
               "\n\nКаждый вид кольца можно добавить в коллекцию один раз. "
               "Уже купленные или подаренные кольца повторно купить нельзя.\n"
               "Для предложения нужно любое кольцо из коллекции: `/брак @участник`.")
@@ -353,14 +356,14 @@ class MarryView(discord.ui.View):
         self.done = True
         self.stop()
         await inter.response.edit_message(view=None, embed=self.card(
-            f"{self.b.mention} отказывает {self.a.mention}. Кольцо остаётся у тебя.",
+            f"{self.b.mention} отказывает {self.a.mention}. Кольцо остаётся у {self.a.mention}.",
             discord.Color.dark_grey()))
 
     async def on_timeout(self):
         if self.message and not self.done:
             try:
                 await self.message.edit(view=None, embed=self.card(
-                    f"{self.b.mention} не ответил(а) на предложение {self.a.mention}.",
+                    f"{self.b.mention} не {gendered(self.b, 'ответил', 'ответила')} на предложение {self.a.mention}.",
                     discord.Color.dark_grey()))
             except discord.HTTPException:
                 pass
@@ -370,15 +373,17 @@ class MarryView(discord.ui.View):
 @app_commands.describe(участник="Кому делаешь предложение")
 async def marry(inter: discord.Interaction, участник: discord.Member):
     g = inter.guild_id
-    if участник.bot or участник.id == inter.user.id:
-        return await reply(inter, "Так нельзя 🙃")
+    if участник.id == inter.user.id:
+        return await reply(inter, "Сделать предложение самому себе нельзя")
+    if участник.bot:
+        return await reply(inter, "Ботам предложение не сделать — выбери участника двора")
     if await get_marriage(g, inter.user.id):
         return await reply(inter, "Ты уже в браке", rows=[["couple"]])
     if await get_marriage(g, участник.id):
         return await reply(inter, f"{участник.display_name} уже в браке")
     ring = best_ring(await get_rings(g, inter.user.id))
     if not ring:
-        return await reply(inter, "Для предложения нужно кольцо — купи его в лавке",
+        return await reply(inter, "Для предложения нужно кольцо — купи его в магазине колец",
                            rows=[["rings"]])
     name, _, _ = RINGS[ring]
     emo = ring_emo(ring)
@@ -406,7 +411,7 @@ async def couple(inter: discord.Interaction, участник: discord.Member | 
     if not mar:
         who = "Ты не в браке" if m.id == inter.user.id else f"{m.display_name} не в браке"
         return await reply(inter, embed=embed(
-            "💔 Брак не заключён", f"{who}.\nКупи кольцо в лавке и сделай предложение: `/брак @участник`."),
+            "💔 Брак не заключён", f"{who}.\nКупи кольцо в магазине колец и сделай предложение: `/брак @участник`."),
             rows=[["rings", "ach:marriage"]] if m.id == inter.user.id else [["rings"]], key="marry")
     lvl = level_of(mar["xp"])
     days = anniversary_days(mar)
@@ -420,23 +425,27 @@ async def couple(inter: discord.Interaction, участник: discord.Member | 
     owned = await get_rings(inter.guild_id, mar["a"])
     partner_owned = await get_rings(inter.guild_id, mar["b"])
     data["rings"] = ring_items(collection_keys(mar, owned, partner_owned))
-    from .winter_state import pair_days
-    data["moon_rings"] = await pair_days(bot.db,inter.guild_id,mar["a"],mar["b"],mar["since"]) >= 3
-    from .winter_state import first
-    data["moon_rings"] = data["moon_rings"] or await first(bot.db,"SELECT COUNT(*)=2 FROM winter26_rings WHERE g=? AND u IN (?,?)",(inter.guild_id,mar["a"],mar["b"]))
+    from .winter_state import first, pair_days
+    g, a, b = inter.guild_id, mar["a"], mar["b"]
+    data["moon_rings"] = (await pair_days(bot.db, g, a, b, mar["since"]) >= 3
+                          or await first(bot.db, "SELECT COUNT(*)=2 FROM winter26_rings WHERE g=? AND u IN (?,?)",
+                                         (g, a, b)))
     data["engraved"] = await first(bot.db, "SELECT 1 FROM winter26_engraving WHERE g=? AND a=? AND b=? AND since=?",
-                                  (inter.guild_id,mar["a"],mar["b"],mar["since"]))
-    preview=inter.extras.get("snow_preview")=="rings"
-    if preview: data["moon_rings"]=True
+                                   (g, a, b, mar["since"]))
+    preview = inter.extras.get("snow_preview") == "rings"
+    if preview:
+        data["moon_rings"] = True
     avs = [await avatar_of(inter.guild, mar["a"]), await avatar_of(inter.guild, mar["b"])]
     mine = inter.user.id in (mar["a"], mar["b"])
     rows = [["loveroom", "pairquest", "ach:marriage"], ["ringbook", "anniversary", "roomname", "divorce"]] if mine else []
-    if preview: rows=[["wb:itemrings","wb:store"]]
+    if preview:
+        rows = [["wb:itemrings", "wb:store"]]
     banners = getattr(bot, "banners", {})
     try:
         png = await asyncio.to_thread(
             art.couple_card, banners.get("marry") or banners.get("help"), data, *avs)
-        return await reply(inter, "Примерка · Кольца Зимней луны" if preview else None, image=("couple.png", png), rows=rows)
+        note = "Примерка · Кольца Зимней луны" if preview else None
+        return await reply(inter, note, image=("couple.png", png), rows=rows)
     except Exception as ex:
         print("Парная карточка не нарисована:", repr(ex))
     if data["moon_rings"]:
@@ -484,7 +493,7 @@ async def anniversary(inter: discord.Interaction, *, celebrate=False, milestone:
         try:
             await channel.send(embed=card, allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException:
-            note = "Бот не смог отправить поздравление в Казну. Можно попробовать ещё раз."
+            note = f"Бот не смог отправить поздравление в {channel.mention}. Можно попробовать ещё раз."
         else:
             await bot.db.execute(
                 "INSERT OR IGNORE INTO anniversaries(guild_id,a,b,since,days) VALUES(?,?,?,?,?)",
@@ -492,7 +501,7 @@ async def anniversary(inter: discord.Interaction, *, celebrate=False, milestone:
             await bot.db.commit()
             published.add(milestone)
             available.remove(milestone)
-            note = "Поздравление опубликовано в Казне."
+            note = f"Поздравление опубликовано в {channel.mention}."
     elif celebrate:
         if milestone in published:
             note = "Эту дату уже отпраздновали."

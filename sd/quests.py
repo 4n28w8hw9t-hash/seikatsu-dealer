@@ -5,11 +5,12 @@ import discord
 from discord import app_commands
 
 from .core import E, bot, btn, button_icon, embed, fmt, send_card
+from .levels import gendered
 from .ledger import record as ledger_record
 
 COURT_TZ = timezone(timedelta(hours=3))
 QUESTS = (
-    ("work", "Получить жалованье", 2, "раз"),
+    ("work", "Получить жалованье", 2, "раза"),
     ("voice", "Провести время в голосовом", 12 * 60, "мин"),
     ("daily", "Забрать ежедневную награду", 3, "раза"),
 )
@@ -106,7 +107,7 @@ async def claim(inter: discord.Interaction):
         week, _ = week_window()
         counts = await progress(db, g, uid, week)
         if counts[3]:
-            note = "Ты уже забрал награду за эту неделю."
+            note = f"Ты уже {gendered(inter.user, 'забрал', 'забрала')} награду за эту неделю."
         elif not complete(counts, goals_for_week(week)):
             note = "Сначала выполни все три поручения."
         else:
