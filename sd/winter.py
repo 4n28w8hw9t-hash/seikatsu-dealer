@@ -14,10 +14,10 @@ from .winter_snow import snowfall
 ART = Path(__file__).resolve().parents[1] / "winter_art"
 ACTIONS = {
     "ball": ("Бал зимней луны", "🌙", "ball"),
-    "rules": ("Как играть", "📖", "ball"),
-    "calendar": ("Календарь", "📅", "ball"),
-    "remind": ("Напоминания", "🔔", "ball"),
-    "wintertop": ("Зимний топ", "🏆", "crown"),
+    "rules": ("Как играть", "📖", "rules"),
+    "calendar": ("Календарь", "📅", "calendar"),
+    "remind": ("Напоминания", "🔔", "remind"),
+    "wintertop": ("Зимний топ", "🏆", "wintertop"),
     "santa": ("Тайный Санта", "🎁", "santa"),
     "game": ("Загадка дня", "🃏", "game"),
     "pair": ("Парное поручение", "💍", "rings"),
