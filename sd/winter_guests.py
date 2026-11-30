@@ -2,6 +2,21 @@
 
 from . import snowballs as s
 from . import winter_state as w
+from .core import E
+
+# Осколки фонаря из глав журнала: название и иконка (icons/wb_shard{i}.png, без неё — эмодзи).
+SHARDS = ("Серебряный рожок", "Дужка фонаря", "Лунная звезда", "Лунное стекло")
+
+
+def shard_strip(owned):
+    """Строка прогресса журнала: найденные осколки иконками, ненайденные — пустыми ячейками."""
+    cells = []
+    for i, name in enumerate(SHARDS):
+        if f"shard{i}" in owned:
+            cells.append(f"{E(f'sd_wb_shard{i}') or '🔹'} {name}")
+        else:
+            cells.append("▫️ ???")
+    return " · ".join(cells)
 
 CHAPTERS = (
     ("Погасший фонарь", "У ворот погас старый путевой фонарь. В щите Стража блестит щепка серебра. "
@@ -35,10 +50,11 @@ async def journal(db, g, u, day, stamp):
             if await s.award(db, g, u, f"shard{chapter}"):
                 await db.execute("UPDATE winter26_players SET flakes=flakes+10 WHERE g=? AND u=?", (g,u))
             notice = ending + " **+10 снежинок.**"
+            owned = owned | {f"shard{chapter}"}
             chapter += 1
         elif stamp.startswith(f"{u}.{chapter}."):
             notice = "След ещё не найден. Перечитай наблюдение Следопыта и попробуй снова."
-    lines = [f"**Журнал Следопыта · Четыре осколка зимней луны · {chapter}/4**"]
+    lines = [f"**Журнал Следопыта · Четыре осколка зимней луны · {chapter}/4**", shard_strip(owned)]
     if not chapter and not notice:
         lines.append(
             "-# Каждую неделю бала открывается новая глава. Прочитай наблюдение и выбери, где искать: "
