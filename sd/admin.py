@@ -176,7 +176,7 @@ async def staff_card(guild: discord.Guild, m: discord.Member, note: str = ""):
              (path or "path", "Путь", PATHS[path][1] if path else "—", title or "не выбран", bool(path)),
              ("ring", "Кольца", str(ring_n), ring_note or "нет колец", ring_n > 0)]
     lines = [("gift", f"Награда: {'готова' if daily_ok else 'уже получена'} · серия {u['streak']}"),
-             ("work", f"Работа: {'можно идти' if work_ok else 'на перерыве'}")]
+             ("work", f"Служба: {'можно идти' if work_ok else 'на перерыве'}")]
     if note:
         lines.append(("win", note))
     try:
@@ -408,7 +408,7 @@ class StaffView(discord.ui.View):
                 note = f"Выдано: {RINGS[k][0]}"
             elif v == "cd":
                 await bot.set_field(g, m.id, last_daily=0, last_work=0)
-                note = "Награда и работа снова доступны"
+                note = "Награда и служба снова доступны"
             else:
                 await bot.set_field(g, m.id, streak=0)
                 note = "Серия наград обнулена"

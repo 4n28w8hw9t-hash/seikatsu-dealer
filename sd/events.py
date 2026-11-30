@@ -63,7 +63,7 @@ async def show(inter, notice="", *, show_help=False):
     elif not active and total >= GOAL:
         lines.append("Для знака не хватило личного вклада.")
     if active and show_help:
-        lines.extend(("", "**Чем помочь двору**", "Работа и ежедневная награда дают по одному вкладу."))
+        lines.extend(("", "**Чем помочь двору**", "Служба и ежедневная награда дают по одному вкладу."))
         rows.append(["work", "daily"])
     elif active and not rows:
         rows.append(["event:help"])

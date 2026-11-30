@@ -122,7 +122,7 @@ BUTTONS = {
     "profile": ("Профиль", "👤", "profile", _B),
     "ach": ("Достижения", "🏅", "top", _B),
     "path": ("Путь", "👑", "path", _B),
-    "work": ("Работа", "⚒️", "work", _OK),
+    "work": ("Служба", "⚒️", "work", _OK),
     "path:noble": ("Знать", "👑", "noble", _B),
     "path:faith": ("Вера", "✝️", "faith", _B),
     "path:noble:yes": ("Да, перейти в знать", "👑", "noble", _R),

@@ -84,7 +84,7 @@ async def work(inter: discord.Interaction):
     now = int(time.time())
     left = u["last_work"] + WORK_COOLDOWN - now
     if left > 0:
-        return await send_result(inter, "work", "Работа ещё не готова",
+        return await send_result(inter, "work", "Служба ещё идёт",
                                  f"Следующая — через {fmt_time(left)}",
                                  "Пока можно забрать награду или заглянуть в казну.",
                                  rows=[["daily", "balance"]])
@@ -100,7 +100,7 @@ async def work(inter: discord.Interaction):
         await ledger_record(db, g, uid, pay, "work")
     title = rank_of(lvl, path, is_female(inter.user))
     await send_result(inter, title_banner(path, lvl, is_female(inter.user)) or "work",
-                      f"{PATHS[path][0]} Работа выполнена",
+                      f"{PATHS[path][0]} Служба окончена",
                       f"{title} получает жалованье: +{fmt(pay)}",
                       f"Следующая — через {fmt_time(WORK_COOLDOWN)}. Чем выше титул, тем больше жалованье.",
                       rows=[["daily", "balance"]])

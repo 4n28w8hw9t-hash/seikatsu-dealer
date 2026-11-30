@@ -37,10 +37,10 @@ async def balance(inter: discord.Interaction, участник: discord.Member |
              ("gift", "Награда", f"+{DAILY_REWARD}",
               "готово" if d_left <= 0 else f"через {fmt_time(d_left)}", d_left <= 0)]
     if path:
-        tiles.append(("work", "Работа", f"+{pay}",
+        tiles.append(("work", "Служба", f"+{pay}",
                       "готово" if w_left <= 0 else f"через {fmt_time(w_left)}", w_left <= 0))
     else:
-        tiles.append(("work", "Работа", "—", "сначала выбери путь", False))
+        tiles.append(("work", "Служба", "—", "сначала выбери путь", False))
     streak = u["streak"] if now - u["last_daily"] < 2 * DAY else 0
     lines = [("hourglass", f"Серия наград: {streak} дн. подряд" +
               (" · на 7-й день — «Завсегдатай»" if streak < 7 else ""))]
@@ -59,7 +59,7 @@ async def daily(inter: discord.Interaction):
     if left > 0:
         return await send_result(inter, "daily", "Награда ещё не готова",
                                  f"Можно забрать через {fmt_time(left)}",
-                                 "Пока можно поработать или сыграть в монетку.",
+                                 "Пока можно сходить на службу или сыграть в монетку.",
                                  rows=[["work", "coin", "balance"]])
     streak = u["streak"] + 1 if now - u["last_daily"] < 2 * DAY else 1
     from .ledger import record as ledger_record

@@ -132,11 +132,11 @@ async def dashboard(inter: discord.Interaction):
     tiles.append(("gift", "Награда", "Готово", "забери сейчас", True) if d_left <= 0
                  else ("gift", "Награда", fmt_time(d_left), "до награды", False))
     if not path:
-        tiles.append(("work", "Работа", "—", "сначала выбери путь", False))
+        tiles.append(("work", "Служба", "—", "сначала выбери путь", False))
     elif w_left <= 0:
-        tiles.append(("work", "Работа", "Готово", f"жалованье {work_pay(lvl)}", True))
+        tiles.append(("work", "Служба", "Готово", f"жалованье {work_pay(lvl)}", True))
     else:
-        tiles.append(("work", "Работа", fmt_time(w_left),
+        tiles.append(("work", "Служба", fmt_time(w_left),
                       f"жалованье {work_pay(lvl)}", False))
     mar = s["marriage"]
     if mar:
@@ -154,8 +154,8 @@ async def dashboard(inter: discord.Interaction):
     lines.append(("trophy", ach))
     quick = [btn("daily", "Награда" if d_left <= 0 else f"Награда · {short_time(d_left)}",
                  _OK if d_left <= 0 else _G),
-             btn("work", "Работа" if (path and w_left <= 0) else
-                 ("Работа" if not path else f"Работа · {short_time(w_left)}"),
+             btn("work", "Служба" if (path and w_left <= 0) else
+                 ("Служба" if not path else f"Служба · {short_time(w_left)}"),
                  _OK if (path and w_left <= 0) else _G),
              btn("profile"), btn("inventory"), btn("balance")]
     week, _ = quests.week_window(now)
@@ -397,7 +397,7 @@ def menu_page() -> dict:
     """Общая панель меню (для канала): баннер, быстрые кнопки и список разделов."""
     e = discord.Embed(
         title="Двор Seikatsu — меню",
-        description=("Профиль и инвентарь всегда под рукой. В меню — монеты, награда, работа и прогресс.\n"
+        description=("Профиль и инвентарь всегда под рукой. В меню — монеты, награда, служба и прогресс.\n"
                      "-# Командами остались действия с другим игроком: "
                      "`/перевод`, `/дуэль` и `/брак`."),
         color=RED)
