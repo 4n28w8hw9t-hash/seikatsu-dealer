@@ -427,7 +427,9 @@ AVATAR_FRAMES = {
 @__import__("functools").lru_cache(maxsize=8)
 def _frame_art(name):
     """Иконка рамки и её отверстие: (картинка, центр x, центр y, радиус) в пикселях иконки."""
-    p = os.path.join(_ICON_DIR, f"{name}.png")
+    p = os.path.join(_WINTER_ART, f"{name}.png")   # крупный оригинал рамки, если есть
+    if not os.path.exists(p):
+        p = os.path.join(_ICON_DIR, f"{name}.png")
     if not os.path.exists(p):
         return None
     from PIL import ImageFilter
@@ -451,7 +453,7 @@ def _avatar_frame(img, frame, center, radius):
     if not found:
         return None
     im, cx, cy, hole = found
-    scale = (radius + 1) / hole   # рамка чуть заходит на край аватара — без щели
+    scale = (radius - 1) / hole   # рамка заходит на край аватара — без тёмной щели
     fw, fh = round(im.width * scale), round(im.height * scale)
     rim = im.resize((fw, fh), Image.LANCZOS)
     x, y = round(center[0] - cx * scale), round(center[1] - cy * scale)
@@ -539,7 +541,7 @@ def _snow(img, count, sparkle=False):
     img.paste(layer, (0, 0), layer)
 
 
-def _animate(base, stars, frames=30, ms=80):
+def _animate(base, stars, focus=None, frames=30, ms=80):
     """Живая карточка: три слоя падающего снега и мерцающие звёзды, бесшовный цикл в GIF.
 
     Каждый слой снега — узор, повторяющийся по вертикали с периодом period; за цикл слой
@@ -589,9 +591,12 @@ def _animate(base, stars, frames=30, ms=80):
 
     shots = [frame(t) for t in range(frames)]
     # общая палитра на 255 цветов (индекс 255 — прозрачный), фон с дизерингом один раз
-    sample = Image.new("RGB", (W, H * 2))
+    # аватар (focus) берём в выборку крупно, чтобы его цвета получили свою долю палитры
+    zoom = base.crop(focus).resize((W, H), Image.LANCZOS) if focus else shots[frames // 3]
+    sample = Image.new("RGB", (W, H * 3))
     sample.paste(base, (0, 0))
     sample.paste(shots[frames // 3], (0, H))
+    sample.paste(zoom, (0, H * 2))
     pal = sample.quantize(255, method=Image.Quantize.MEDIANCUT)
     base_idx = _np.asarray(base.quantize(palette=pal, dither=Image.Dither.FLOYDSTEINBERG))
     base_rgb = _np.asarray(base)
@@ -825,7 +830,8 @@ def profile_card(banner_path, data: dict, avatar: bytes | None = None,
     if live:   # блики на ледяных углах и короне аватара
         cx, cy = tx + 39, 34 + 39
         return _animate(img, [(34, 34), (W - 35, 34), (34, H - 35), (W - 35, H - 35),
-                              (cx, cy - 64), (cx - 34, cy - 50), (cx + 34, cy - 50), (cx + 46, cy + 28)])
+                              (cx, cy - 64), (cx - 34, cy - 50), (cx + 34, cy - 50), (cx + 46, cy + 28)],
+                        focus=(cx - 40, cy - 40, cx + 40, cy + 40))
     out = _io.BytesIO()
     img.save(out, "PNG")
     return out.getvalue()
