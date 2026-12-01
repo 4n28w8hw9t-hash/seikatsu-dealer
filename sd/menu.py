@@ -6,13 +6,11 @@ import discord
 from discord import app_commands
 
 from .core import wrong_channel, E, card_name, BUTTONS, DAILY_REWARD, after_action, ECON_LOCK, RED, bot, fmt, reply, send_card, too_fast
-from .core import btn, button_emoji, fmt_time, member_name, num, send_panel, _OK, _G
-from .achievements import (
-    ACHIEVEMENTS, achievements, get_stats, show_achievements,
-)
+from .core import btn, button_emoji, fmt_time, num, _OK, _G
+from .achievements import achievements, show_achievements
 from .economy import DAY, balance, daily, profile
 from .games import coinflip, duel
-from .levels import PATHS, RANK_STEP, WORK_COOLDOWN, get_path, is_female, next_rank, rank_of, work_pay, xp_for
+from .levels import WORK_COOLDOWN, get_path
 from . import winter, events, ledger, market, marriage, onboarding, pair_quests, quests, reminders, showcase, top
 from .paths import choose_path, pick_path, work
 from .marriage import buy_ring, couple, divorce, divorce_confirm, love_room, rings_shop
@@ -108,50 +106,13 @@ def sections_select() -> discord.ui.Select:
 
 
 async def dashboard(inter: discord.Interaction):
-    """Личное меню: сводка картинкой, быстрые кнопки с таймерами и список разделов."""
+    """Личное меню: баннер «Меню», быстрые кнопки с таймерами и список разделов."""
     g, m = inter.guild_id, inter.user
-    s = await get_stats(g, m.id)
     u = await bot.get_user(g, m.id)
     now = int(time.time())
-    lvl, fem = s["level"], is_female(m)
     path = await get_path(g, m.id)
-    if path:
-        sub = f"{rank_of(lvl, path, fem)} · {PATHS[path][1]} · {lvl} уровень"
-        nxt = next_rank(lvl, path, fem)
-        if nxt:
-            bar = ((lvl - (nxt[0] - RANK_STEP)) / RANK_STEP, f"До звания «{nxt[1]}»", f"{lvl} / {nxt[0]} ур.")
-        else:
-            bar = (1.0, "Высшее звание двора", f"{lvl} ур.")
-    else:
-        sub = f"Путь не выбран · {lvl} уровень"
-        have, need = s["xp"] - xp_for(lvl), xp_for(lvl + 1) - xp_for(lvl)
-        bar = (have / max(1, need), f"Опыт до {lvl + 1} уровня", f"{have} / {need}")
     d_left = u["last_daily"] + DAY - now
     w_left = u["last_work"] + WORK_COOLDOWN - now
-    tiles = [("coin", "Кошелёк", num(s["coins"]), "монет", False)]
-    tiles.append(("gift", "Награда", "Готово", "забери сейчас", True) if d_left <= 0
-                 else ("gift", "Награда", fmt_time(d_left), "до награды", False))
-    if not path:
-        tiles.append(("work", "Служба", "—", "сначала выбери путь", False))
-    elif w_left <= 0:
-        tiles.append(("work", "Служба", "Готово", f"жалованье {work_pay(lvl)}", True))
-    else:
-        tiles.append(("work", "Служба", fmt_time(w_left),
-                      f"жалованье {work_pay(lvl)}", False))
-    mar = s["marriage"]
-    if mar:
-        other = mar["b"] if mar["a"] == m.id else mar["a"]
-        days = max(0, (now - (mar["since"] or now)) // 86400)
-        lines = [("couple", f"Брак: {await member_name(inter.guild, other)} · вместе {days} дн.")]
-    else:
-        lines = [("ring", "Пары пока нет — кольцо можно купить в разделе «Магазин колец»")]
-    todo = [(s.get(stat, 0) / need, name, s.get(stat, 0), need)
-            for k, name, _, _, stat, need in ACHIEVEMENTS if k not in s["ach"]]
-    ach = f"Достижения {len(s['ach'])} из {len(ACHIEVEMENTS)}"
-    if todo:
-        _, name, cur, need = max(todo)
-        ach += f" · ближайшее «{name}» {min(cur, need):,} / {need:,}".replace(",", " ")
-    lines.append(("trophy", ach))
     quick = [btn("daily", "Награда" if d_left <= 0 else f"Награда · {short_time(d_left)}",
                  _OK if d_left <= 0 else _G),
              btn("work", "Служба" if (path and w_left <= 0) else
@@ -169,8 +130,11 @@ async def dashboard(inter: discord.Interaction):
     first_day = await onboarding.status(g, m.id)
     if first_day and not first_day[1]:
         shortcuts.append("onboarding")
-    await send_panel(inter, "menu", f"Покои · {m.display_name}", subtitle=sub, icon="profile",
-                     bar=bar, tiles=tiles, lines=lines, rows=[[*quick[:3], "wb:ball"], shortcuts, [sections_select()]], nav=False)
+    rows = [[*quick[:3], "wb:ball"], shortcuts, [sections_select()]]
+    banner = getattr(bot, "banners", {}).get("menu")
+    if banner and os.path.exists(banner):   # только баннер меню, без сводки под ним
+        return await reply(inter, image=(card_name(banner), banner), rows=rows, nav=False, key=None)
+    await reply(inter, f"## Меню двора · {m.display_name}", rows=rows, nav=False, key=None)
 
 
 async def menu_action(key: str, inter: discord.Interaction, n: int = 0, side: str = ""):

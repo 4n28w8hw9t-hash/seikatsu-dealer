@@ -2,7 +2,7 @@
 import discord
 from discord import app_commands
 
-from .core import E, AFTER_ACTION, bot, embed, fmt, send_card
+from .core import E, AFTER_ACTION, bot, embed, fmt, iconize, send_card
 from .ledger import record as ledger_record
 from .levels import level_of
 
@@ -173,7 +173,7 @@ async def notify(inter: discord.Interaction):
     else:
         return
     try:
-        await inter.followup.send(content, embed=e, allowed_mentions=PING_PLAYERS)
+        await inter.followup.send(iconize(content), embed=e, allowed_mentions=PING_PLAYERS)
     except discord.HTTPException:
         pass
 

@@ -179,7 +179,8 @@ class ProgressionTests(IsolatedAsyncioTestCase):
                                 followup=SimpleNamespace(send=AsyncMock()))
         await achievements.notify(inter)
         args, kwargs = inter.followup.send.call_args
-        self.assertEqual(args[0], "🏅 <@2> и <@1> открывают достижение!")
+        self.assertEqual(args[0], core.iconize("🏅 <@2> и <@1> открывают достижение!"))
+        self.assertNotIn("🏅", args[0])   # медаль — своя иконка бота, не эмодзи
         self.assertTrue(kwargs["allowed_mentions"].users)
         self.assertFalse(kwargs["allowed_mentions"].everyone)
         async with core.bot.transaction() as db:   # снова закрыть, чтобы проверить unlock_pair
@@ -316,9 +317,11 @@ class ProgressionTests(IsolatedAsyncioTestCase):
             await ledger.record(db, 7, 1, 100, "daily")
             await ledger.record(db, 7, 1, -300, "ring")
         with patch.object(quests, "week_window", return_value=(week, 0)), patch.object(
-            menu, "send_panel", AsyncMock()
-        ) as panel:
+            menu, "reply", AsyncMock()
+        ) as panel, patch.object(core.bot, "banners", {"menu": __file__}, create=True):
             await menu.dashboard(self.inter)
+        # только баннер меню, без нарисованной сводки
+        self.assertEqual(panel.await_args.kwargs["image"], (core.card_name(__file__), __file__))
         actions = panel.await_args.kwargs["rows"][1]
         self.assertIn("Поручения · 2/3", [getattr(button, "label", "") for button in actions])
         with patch.object(ledger, "send_card", AsyncMock()) as send:
