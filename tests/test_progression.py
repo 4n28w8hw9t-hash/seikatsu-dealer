@@ -128,6 +128,17 @@ class ProgressionTests(IsolatedAsyncioTestCase):
         async with core.bot.transaction() as db:
             await db.execute("INSERT INTO marriages(guild_id,a,b,since,ring,xp) VALUES(7,1,2,1,'silver',?)",
                              (levels.xp_for(10),))
+        # после команды: объявление над карточкой пингует обоих супругов
+        inter = SimpleNamespace(guild_id=g, user=SimpleNamespace(id=2, mention="<@2>"),
+                                response=SimpleNamespace(is_done=lambda: True),
+                                followup=SimpleNamespace(send=AsyncMock()))
+        await achievements.notify(inter)
+        args, kwargs = inter.followup.send.call_args
+        self.assertEqual(args[0], "🏅 <@2> и <@1> открывают достижение!")
+        self.assertTrue(kwargs["allowed_mentions"].users)
+        self.assertFalse(kwargs["allowed_mentions"].everyone)
+        async with core.bot.transaction() as db:   # снова закрыть, чтобы проверить unlock_pair
+            await db.execute("UPDATE users SET ach='' WHERE guild_id=?", (g,))
         new, partner, partner_new = await achievements.unlock_pair(g, 1)
         self.assertEqual(partner, 2)
         self.assertTrue({"married", "pair10"} <= set(new) & set(partner_new))

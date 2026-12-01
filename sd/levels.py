@@ -153,14 +153,14 @@ async def on_message(message: discord.Message):
         return
     bot.msg_cd[key] = now
     lvl = await add_xp(*key, random.randint(*XP_MSG), msgs=msg_pending.pop(key, 0))
-    from .achievements import pair_announce, unlock_pair
+    from .achievements import PING_PLAYERS, pair_announce, unlock_pair
     new, partner, partner_new = await unlock_pair(*key)
     out = bot_channel(message.guild) or message.channel   # объявления — в канал бота
     if new or partner_new:
         try:
             await out.send(
                 iconize(pair_announce(message.author.id, new, partner, partner_new)),
-                allowed_mentions=discord.AllowedMentions(users=False))
+                allowed_mentions=PING_PLAYERS)
         except discord.HTTPException:
             pass
     if lvl:

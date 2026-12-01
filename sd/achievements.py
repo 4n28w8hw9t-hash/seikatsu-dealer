@@ -49,6 +49,8 @@ COLLECTION_KEYS = frozenset(key for key, *_ in ACHIEVEMENTS)
 ACHIEVEMENTS.append((COLLECTION_KEY, "Полная коллекция", "открыть все остальные достижения",
                      "legendary", "collection", len(COLLECTION_KEYS)))
 BY_KEY = {a[0]: a for a in ACHIEVEMENTS}
+# объявления о достижениях пингуют игроков (но никогда @everyone и роли)
+PING_PLAYERS = discord.AllowedMentions(everyone=False, users=True, roles=False, replied_user=False)
 
 
 async def get_stats(guild_id: int, user_id: int) -> dict:
@@ -158,20 +160,22 @@ async def notify(inter: discord.Interaction):
     if not inter.guild_id or not inter.response.is_done():
         return
     new, partner, partner_new = await unlock_pair(inter.guild_id, inter.user.id)
-    if partner_new:   # открыли вдвоём — объявляем обоих
-        try:
-            e = embed("🏅 Достижение пары", pair_announce(inter.user.id, new, partner, partner_new),
-                      discord.Color.gold())
-            await inter.followup.send(embed=e)
-        except discord.HTTPException:
-            pass
+    if partner_new:   # открыли вдвоём — объявляем и пингуем обоих
+        who = [inter.user.id] * bool(new) + [partner]
+        content = "🏅 " + " и ".join(f"<@{uid}>" for uid in who) + (
+            " открывают достижение!" if len(who) > 1 else " открывает достижение!")
+        e = embed("🏅 Достижение пары", pair_announce(inter.user.id, new, partner, partner_new),
+                  discord.Color.gold())
     elif new:
-        try:
-            e = embed("🏅 Новое достижение" if len(new) == 1 else "🏅 Новые достижения",
-                      unlocked_text(new), discord.Color.gold())
-            await inter.followup.send(embed=e)
-        except discord.HTTPException:
-            pass
+        content = f"🏅 {inter.user.mention} открывает {'достижение' if len(new) == 1 else 'достижения'}!"
+        e = embed("🏅 Новое достижение" if len(new) == 1 else "🏅 Новые достижения",
+                  unlocked_text(new), discord.Color.gold())
+    else:
+        return
+    try:
+        await inter.followup.send(content, embed=e, allowed_mentions=PING_PLAYERS)
+    except discord.HTTPException:
+        pass
 
 AFTER_ACTION.append(notify)
 
