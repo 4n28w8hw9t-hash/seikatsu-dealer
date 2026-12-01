@@ -44,7 +44,10 @@ COURT = {
     "zoom": 1.0,                 # вырезки двора уже по пояс — целиком по высоте
     "fit_divider": True,         # линия по длине надписи, а не на всю колонку
     "title_shadow": True,
+    "trim_bottom": True,
 }
+# JPEG без цветовой субдискретизации: на красном фоне 4:2:0 даёт «пиксельные» края фигур
+JPEG = {"quality": 95, "subsampling": 0}
 
 
 def cut_green(im):
@@ -124,6 +127,13 @@ def compose(char, title, subtitle, bg="plate", zoom=None):
     img = make_bg(W, H)
     char = cut_green(char)
     char = char.crop(char.getchannel("A").point(lambda v: 255 if v > 40 else 0).getbbox())
+    if t.get("trim_bottom"):
+        # низ фигуры — последняя «сплошная» строка; ниже бывают щель и обрывки старого фона,
+        # из-за которых персонаж не доставал до рамки
+        a = np.asarray(char.getchannel("A"))
+        solid = np.nonzero((a > 250).sum(axis=1) > a.shape[1] * 0.2)[0]
+        if len(solid):
+            char = char.crop((0, 0, char.width, solid[-1] + 1))
     x0, y0, x1, y1 = t["char_box"]
     # высокую фигуру вписываем по ширине и срезаем ноги рамкой (как на старых баннерах — по бёдра);
     # zoom — во сколько раз крупнее, чем «целиком по высоте», если важное ниже пояса (щит, ладонь)
@@ -131,6 +141,10 @@ def compose(char, title, subtitle, bg="plate", zoom=None):
     scale = min((x1 - x0) * 0.94 / char.width, fit_h * (zoom or t["zoom"]))
     scale = max(scale, fit_h)
     char = char.resize((round(char.width * scale), round(char.height * scale)), Image.LANCZOS)
+    # после сильного уменьшения (в 3 раза) возвращаем резкость, иначе лицо «мылится»
+    sharp = char.convert("RGB").filter(ImageFilter.UnsharpMask(radius=1, percent=45, threshold=2))
+    sharp.putalpha(char.getchannel("A"))
+    char = sharp
     char = char.crop((0, 0, char.width, min(char.height, y1 - y0 - 6)))   # сверху поле 6 px
     pos = ((x0 + x1 - char.width) // 2, y1 - char.height)
     # мягкая тень за персонажем, чтобы он не «висел» на фоне
@@ -187,7 +201,7 @@ def main():
     p.add_argument("--zoom", type=float, help="1 — фигура целиком по высоте, больше — крупнее (низ срежет рамка)")
     a = p.parse_args()
     with Image.open(a.char) as char:
-        compose(char, a.title, a.subtitle, a.bg, a.zoom).save(a.out, quality=92)
+        compose(char, a.title, a.subtitle, a.bg, a.zoom).save(a.out, **JPEG)
     print("saved", a.out)
 
 

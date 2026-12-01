@@ -66,5 +66,5 @@ if __name__ == "__main__":
     for name in sys.argv[1:] or JOBS:
         title, sub = JOBS[name]
         with Image.open(ROOT / "chars" / f"{name}.webp") as im:
-            sb.compose(im, title, sub, "court").save(ROOT / "banners" / f"{name}.jpg", quality=92)
+            sb.compose(im, title, sub, "court").save(ROOT / "banners" / f"{name}.jpg", **sb.JPEG)
         print("ok", name)

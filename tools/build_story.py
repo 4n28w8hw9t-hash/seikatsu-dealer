@@ -24,5 +24,5 @@ JOBS = {
 for name in sys.argv[1:] or JOBS:
     title, sub, bg, zoom = JOBS[name]
     with Image.open(ROOT / "chars" / f"story_{name}.webp") as im:
-        sb.compose(im, title, sub, bg, zoom).save(ROOT / "winter_art" / f"{name}.jpg", quality=92)
+        sb.compose(im, title, sub, bg, zoom).save(ROOT / "winter_art" / f"{name}.jpg", **sb.JPEG)
     print("ok", name)
