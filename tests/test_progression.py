@@ -163,6 +163,19 @@ class ProgressionTests(IsolatedAsyncioTestCase):
                     with patch.object(release, "news_channel", return_value=channel):
                         self.assertEqual(await release.publish_news(guild), 0)
                     self.assertEqual(hook.edit_message.call_args.args[0], 777)
+                    # пост не нашёлся — не помечаем, попробуем при следующем запуске, причина в отчёте
+                    await core.bot.db.execute("UPDATE meta SET value='1' WHERE key='news_posted:2026-12-01-open'")
+
+                    async def empty(limit):
+                        return
+                        yield
+                    report = []
+                    with patch.object(release, "news_channel", return_value=SimpleNamespace(history=empty)):
+                        await release.publish_news(guild, report)
+                    self.assertIn("не найден", report[0])
+                    async with core.bot.db.execute(
+                            "SELECT value FROM meta WHERE key='news_posted:2026-12-01-open'") as cur:
+                        self.assertEqual((await cur.fetchone())[0], "1")
 
     async def test_marriage_achievement_opens_for_both_partners(self):
         from sd import achievements

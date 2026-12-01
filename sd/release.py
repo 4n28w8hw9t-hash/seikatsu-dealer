@@ -309,15 +309,23 @@ def _render(guild: discord.Guild, meta: dict, body: str):
     return view, files, ping
 
 
-async def publish_news(guild: discord.Guild) -> int:
+async def publish_news(guild: discord.Guild, report: list[str] | None = None) -> int:
     """Публикует новые посты news/*.md и переоформляет опубликованные, если файл изменился.
-    Возвращает, сколько отправлено новых."""
+    Возвращает, сколько отправлено новых; что произошло — строками в report и в лог."""
     from .admin import _court_hook
+    report = [] if report is None else report
+
+    def note(line):
+        report.append(line)
+        print("Вести:", line)
+
     async with _news_lock:
         async with bot.db.execute("SELECT key, value FROM meta WHERE key LIKE 'news_posted:%'") as cur:
             posted = {key.split(":", 1)[1]: value for key, value in await cur.fetchall()}
         ch = news_channel(guild)
         if ch is None or not NEWS_DIR.is_dir():
+            if ch is None:
+                note(f"канал вестей {NEWS_CHANNEL_ID} не найден")
             return 0
         async with bot.db.execute("SELECT 1 FROM meta WHERE key=?", (RELEASE_DONE_KEY,)) as cur:
             released = await cur.fetchone() is not None
@@ -334,24 +342,38 @@ async def publish_news(guild: discord.Guild) -> int:
                                  (POSTED_KEY.format(path.stem), f"{message_id or 0}:{post_hash(path)}"))
             await bot.db.commit()
 
-        for path in changed:   # правка без нового пинга
+        for path in changed:   # правка без нового пинга; не вышло — попробуем при следующем запуске
             meta, body = parse_post(path)
             stored, sep, _ = posted[path.stem].partition(":")   # старый формат — просто «1», без id
-            message_id = (int(stored or 0) if sep else 0) or await _find_post(ch, hook, meta["title"])
-            if message_id:
+            try:
+                message_id = int(stored or 0) if sep else 0
+                if not message_id:
+                    message_id = await _find_post(ch, hook, meta["title"])
+                if not message_id:
+                    note(f"«{meta['title']}»: пост вебхука не найден в последних 100 сообщениях канала")
+                    continue
                 view, files, _ = _render(guild, meta, body)
-                try:
-                    await hook.edit_message(message_id, view=view, attachments=files,
-                                            allowed_mentions=discord.AllowedMentions.none())
-                except discord.NotFound:
-                    message_id = 0
+                await hook.edit_message(message_id, view=view, attachments=files,
+                                        allowed_mentions=discord.AllowedMentions.none())
+            except discord.NotFound:
+                note(f"«{meta['title']}»: пост удалён — правка пропущена")
+                await mark(path, 0)
+                continue
+            except discord.Forbidden as ex:
+                note(f"«{meta['title']}»: нет прав (нужно «Читать историю сообщений» в канале вестей): {ex.text}")
+                continue
+            except Exception as ex:
+                note(f"«{meta['title']}»: не отредактирован — {ex!r}")
+                continue
             await mark(path, message_id)
+            note(f"«{meta['title']}»: пост переоформлен")
         sent = 0
         for path, meta, body in new:
             view, files, ping = _render(guild, meta, body)
             msg = await hook.send(view=view, files=files, wait=True,
                                   allowed_mentions=discord.AllowedMentions(everyone=ping, users=True, roles=False))
             await mark(path, msg.id)
+            note(f"«{meta['title']}»: опубликован")
             sent += 1
         return sent
 
@@ -433,5 +455,25 @@ def _is_admin(member) -> bool:
     return bool(getattr(getattr(member, "guild_permissions", None), "administrator", False))
 
 
+def _is_staff(member) -> bool:
+    from .admin import is_staff
+    return is_staff(member)
+
+
+@app_commands.command(name="вести", description="Опубликовать новые и переоформить изменённые посты вестей")
+@app_commands.check(lambda inter: _is_staff(inter.user))
+async def a_news(inter: discord.Interaction):
+    report: list[str] = []
+    try:
+        sent = await publish_news(inter.guild, report)
+    except Exception as ex:
+        report.append(f"ошибка: {ex!r}")
+        sent = 0
+    lines = "\n".join(f"• {line}" for line in report) or "• всё уже актуально — нечего публиковать и править"
+    await reply(inter, f"📯 **Вести двора** · новых постов: **{sent}**\n{lines}",
+                key=None, nav=False, ephemeral=True)
+
+
 def register(group: app_commands.Group):
     group.add_command(a_release)
+    group.add_command(a_news)
