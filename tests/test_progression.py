@@ -119,6 +119,51 @@ class ProgressionTests(IsolatedAsyncioTestCase):
             self.assertEqual(kinds, ["TextDisplay", "MediaGallery", "Container", "Container",
                                      "Container", "Container", "ActionRow"])
 
+    async def test_news_icons_and_edit_of_published_post(self):
+        from sd import release
+
+        emo = {"sd_rose": "<:sdx_rose_1:111>", "sd_court_event": "<:sdx_court_event_2:222222222222222222>"}
+        with patch.object(core.bot, "emo", emo, create=True):
+            text = release.post_icons("## 🥀 Двор\n### :wb_ball: Бал :court_event:")
+            self.assertEqual(text, "## <:sdx_rose_1:111> Двор\n### Бал <:sdx_court_event_2:222222222222222222>")
+            button = release._button(":court_event: Зал команд", "https://discord.com/channels/1/2")
+            self.assertEqual((button.label, button.emoji.id), ("Зал команд", 222222222222222222))
+            self.assertEqual(release._button("🎭 Роли", "https://x.y").label, "Роли")
+
+            with TemporaryDirectory() as folder:
+                root = Path(folder)
+                post = root / "2026-12-01-open.md"
+                post.write_text("title: Двор открыт\nping: everyone\n---\nТекст", encoding="utf-8")
+                hook = SimpleNamespace(id=5, send=AsyncMock(return_value=SimpleNamespace(id=900)),
+                                       edit_message=AsyncMock())
+                guild = SimpleNamespace(id=1)
+                with (patch.object(release, "NEWS_DIR", root),
+                      patch.object(release, "news_channel", return_value=object()),
+                      patch("sd.admin._court_hook", AsyncMock(return_value=hook))):
+                    self.assertEqual(await release.publish_news(guild), 1)
+                    self.assertTrue(hook.send.call_args.kwargs["allowed_mentions"].everyone)
+                    self.assertEqual(await release.publish_news(guild), 0)   # без изменений — тишина
+                    hook.edit_message.assert_not_called()
+                    post.write_text("title: Двор открыт\nping: everyone\n---\nНовый текст", encoding="utf-8")
+                    self.assertEqual(await release.publish_news(guild), 0)
+                    args, kwargs = hook.edit_message.call_args
+                    self.assertEqual(args[0], 900)
+                    self.assertFalse(kwargs["allowed_mentions"].everyone)   # правка не пингует
+                    self.assertEqual(hook.send.call_count, 1)
+                    # пост из старой версии (в базе «1», без id) — находим его в канале по заголовку
+                    await core.bot.db.execute("UPDATE meta SET value='1' WHERE key='news_posted:2026-12-01-open'")
+                    text = SimpleNamespace(content="## <:sdx_rose_1:111> Двор открыт\nТекст", children=None)
+                    old = SimpleNamespace(id=777, webhook_id=5, components=[SimpleNamespace(content=None,
+                                                                                            children=[text])])
+
+                    async def history(limit):
+                        yield SimpleNamespace(id=1, webhook_id=None, components=[])
+                        yield old
+                    channel = SimpleNamespace(history=history)
+                    with patch.object(release, "news_channel", return_value=channel):
+                        self.assertEqual(await release.publish_news(guild), 0)
+                    self.assertEqual(hook.edit_message.call_args.args[0], 777)
+
     async def test_marriage_achievement_opens_for_both_partners(self):
         from sd import achievements
 

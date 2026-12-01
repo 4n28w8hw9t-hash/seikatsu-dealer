@@ -15,6 +15,8 @@
 """
 import asyncio
 import os
+import re
+import zlib
 from pathlib import Path
 
 import discord
@@ -22,7 +24,7 @@ from discord import app_commands
 
 from . import levels
 from .backups import save_backup
-from .core import BOT_CHANNEL_ID, DB_PATH, bot, bot_channel, reply
+from .core import BOT_CHANNEL_ID, DB_PATH, E, ICON_MAP, bot, bot_channel, icon_emoji, iconize, reply
 
 ROOT = Path(__file__).resolve().parents[1]
 NEWS_DIR = ROOT / "news"
@@ -221,6 +223,33 @@ def _post_banner(spec: str | None):
     return _banner(spec)
 
 
+_ICON_TOKEN = re.compile(r":([a-z0-9_]+):")
+_ICON_FALLBACK = {name: u for u, name in ICON_MAP.items()}
+
+
+def post_icons(text: str) -> str:
+    """Иконки бота в посте: :rose: → своя иконка sd_rose; обычные эмодзи — через iconize.
+    Если иконки нет — обычный эмодзи из ICON_MAP или ничего."""
+    def sub(match):
+        name = match.group(1)
+        return E(f"sd_{name}") or _ICON_FALLBACK.get(name, "")
+    return iconize(_ICON_TOKEN.sub(sub, text)).replace("  ", " ")
+
+
+def _button(label: str, url: str):
+    """Кнопка-ссылка; иконка в начале подписи (:menu: или эмодзи) становится значком кнопки."""
+    head, _, rest = label.partition(" ")
+    emoji = None
+    token = _ICON_TOKEN.fullmatch(head)
+    if token and rest:
+        custom = E(f"sd_{token.group(1)}")
+        emoji = discord.PartialEmoji.from_str(custom) if custom else _ICON_FALLBACK.get(token.group(1))
+        label = rest
+    elif rest and not any(ch.isalnum() for ch in head):
+        emoji, label = icon_emoji(head), rest
+    return discord.ui.Button(label=label, url=url, emoji=emoji)
+
+
 class NewsLayout(discord.ui.LayoutView):
     """Пост вестей: @everyone, баннер, блоки текста (=== между ними) и кнопки-ссылки."""
     def __init__(self, title: str, body: str, banner: str | None,
@@ -234,9 +263,10 @@ class NewsLayout(discord.ui.LayoutView):
         blocks = [b.strip() for b in body.split("\n===\n") if b.strip()] or [""]
         blocks[0] = f"## {title}\n{blocks[0]}".rstrip()
         for i, block in enumerate(blocks):
-            self.add_item(ui.Container(ui.TextDisplay(block), accent_colour=CRIMSON if i % 2 == 0 else GOLD))
+            self.add_item(ui.Container(ui.TextDisplay(post_icons(block)),
+                                       accent_colour=CRIMSON if i % 2 == 0 else GOLD))
         if links:
-            self.add_item(ui.ActionRow(*(ui.Button(label=label, url=url) for label, url in links)))
+            self.add_item(ui.ActionRow(*(_button(label, url) for label, url in links)))
 
 
 def pending_posts(posted: set[str]) -> list[Path]:
@@ -246,34 +276,82 @@ def pending_posts(posted: set[str]) -> list[Path]:
             if p.name.lower() != "readme.md" and p.stem not in posted]
 
 
+def post_hash(path: Path) -> str:
+    """Отпечаток поста: меняется при правке файла или набора иконок бота → пост переоформляется."""
+    icons = ",".join(sorted(k for k in getattr(bot, "emo", {}) if k.startswith("sd_")))
+    return str(zlib.crc32((path.read_text(encoding="utf-8") + "|" + icons).encode("utf-8")))
+
+
+def _texts(components) -> str:
+    out = []
+    for c in components or ():
+        out.append(getattr(c, "content", "") or "")
+        out.append(_texts(getattr(c, "children", None)))
+    return "\n".join(out)
+
+
+async def _find_post(ch: discord.TextChannel, hook: discord.Webhook, title: str) -> int | None:
+    """id старого поста этого вебхука по заголовку (для постов, опубликованных до хранения id)."""
+    words = title.split(" ", 1)[-1]   # без значка в начале: он мог смениться на иконку
+    async for msg in ch.history(limit=100):
+        if msg.webhook_id == hook.id and any(
+                line.startswith("## ") and line.endswith(words)
+                for line in _texts(msg.components).splitlines()):
+            return msg.id
+    return None
+
+
+def _render(guild: discord.Guild, meta: dict, body: str):
+    banner = _post_banner(meta.get("banner"))
+    files = [discord.File(banner, filename=Path(banner).name)] if banner else []
+    ping = meta.get("ping", "").lower() in ("everyone", "all", "все")
+    view = NewsLayout(meta["title"], body, banner, post_links(meta.get("links"), guild.id), ping)
+    return view, files, ping
+
+
 async def publish_news(guild: discord.Guild) -> int:
-    """Публикует ещё не опубликованные посты news/*.md. Возвращает, сколько отправлено."""
+    """Публикует новые посты news/*.md и переоформляет опубликованные, если файл изменился.
+    Возвращает, сколько отправлено новых."""
     from .admin import _court_hook
     async with _news_lock:
-        async with bot.db.execute("SELECT key FROM meta WHERE key LIKE 'news_posted:%'") as cur:
-            posted = {key.split(":", 1)[1] for (key,) in await cur.fetchall()}
-        todo = pending_posts(posted)
+        async with bot.db.execute("SELECT key, value FROM meta WHERE key LIKE 'news_posted:%'") as cur:
+            posted = {key.split(":", 1)[1]: value for key, value in await cur.fetchall()}
         ch = news_channel(guild)
-        if not todo or ch is None:
+        if ch is None or not NEWS_DIR.is_dir():
             return 0
         async with bot.db.execute("SELECT 1 FROM meta WHERE key=?", (RELEASE_DONE_KEY,)) as cur:
             released = await cur.fetchone() is not None
-        posts = [(path, *parse_post(path)) for path in todo]
-        posts = [post for post in posts if released or post[1].get("after", "").lower() != "release"]
-        if not posts:
+        new = [(path, *parse_post(path)) for path in pending_posts(set(posted))]
+        new = [post for post in new if released or post[1].get("after", "").lower() != "release"]
+        changed = [path for path in pending_posts(set()) if path.stem in posted
+                   and posted[path.stem].partition(":")[2] != post_hash(path)]
+        if not new and not changed:
             return 0
         hook = await _court_hook(ch, "Вестник двора", "welcome")
-        sent = 0
-        for path, meta, body in posts:
-            banner = _post_banner(meta.get("banner"))
-            files = [discord.File(banner, filename=Path(banner).name)] if banner else []
-            ping = meta.get("ping", "").lower() in ("everyone", "all", "все")
-            view = NewsLayout(meta["title"], body, banner, post_links(meta.get("links"), guild.id), ping)
-            await hook.send(view=view, files=files, wait=True,
-                            allowed_mentions=discord.AllowedMentions(everyone=ping, users=True, roles=False))
+
+        async def mark(path, message_id):
             await bot.db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
-                                 (POSTED_KEY.format(path.stem), "1"))
+                                 (POSTED_KEY.format(path.stem), f"{message_id or 0}:{post_hash(path)}"))
             await bot.db.commit()
+
+        for path in changed:   # правка без нового пинга
+            meta, body = parse_post(path)
+            stored, sep, _ = posted[path.stem].partition(":")   # старый формат — просто «1», без id
+            message_id = (int(stored or 0) if sep else 0) or await _find_post(ch, hook, meta["title"])
+            if message_id:
+                view, files, _ = _render(guild, meta, body)
+                try:
+                    await hook.edit_message(message_id, view=view, attachments=files,
+                                            allowed_mentions=discord.AllowedMentions.none())
+                except discord.NotFound:
+                    message_id = 0
+            await mark(path, message_id)
+        sent = 0
+        for path, meta, body in new:
+            view, files, ping = _render(guild, meta, body)
+            msg = await hook.send(view=view, files=files, wait=True,
+                                  allowed_mentions=discord.AllowedMentions(everyone=ping, users=True, roles=False))
+            await mark(path, msg.id)
             sent += 1
         return sent
 
