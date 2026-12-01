@@ -73,7 +73,7 @@ async def show_top(inter: discord.Interaction, tab: str = "lvl"):
     if tab == "season":
         rows.append(["season:archive"])
     key = banner if banner in getattr(bot, "banners", {}) else "top"
-    await send_card(inter, e, key, rows=rows)
+    await send_card(inter, e, key, rows=rows, allowed_mentions=discord.AllowedMentions.none())
 
 
 def month_label(month):
