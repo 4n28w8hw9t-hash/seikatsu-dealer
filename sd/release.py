@@ -7,8 +7,11 @@
 Формат файла:
     title: Заголовок
     banner: winter_art/defeat3.jpg     ← необязательно: путь в репозитории или имя баннера (menu, welcome …)
+    ping: everyone                     ← необязательно: отметить всех
+    after: release                     ← необязательно: ждать /эко релиз ВАЙП
+    links: Зал команд=1574168108434718780; Устав=https://…   ← кнопки-ссылки (id канала или адрес)
     ---
-    Текст поста (markdown Discord).
+    Текст поста (markdown Discord). Строка === делит пост на отдельные блоки.
 """
 import asyncio
 import os
@@ -31,6 +34,7 @@ KEEP_TABLES = {"meta", "moderation_events", "shop", "room_cleanup", "sqlite_sequ
 MEMO_KEY = "cmd_memo_v1_{}"
 NEWS_CHANNEL_ID = 1577282786740535356   # 📯 вести двора — пишет только бот
 POSTED_KEY = "news_posted:{}"
+RELEASE_DONE_KEY = "release_done"
 _news_lock = asyncio.Lock()
 
 
@@ -171,17 +175,41 @@ async def purge_channel(ch: discord.TextChannel) -> int:
 
 
 # ═════════ «Вести двора»: посты из news/*.md ═════════
-def read_post(path: Path) -> tuple[str, str | None, str]:
-    """(заголовок, баннер или None, текст) из файла news/*.md."""
+def parse_post(path: Path) -> tuple[dict[str, str], str]:
+    """({поле шапки: значение}, текст) из файла news/*.md."""
     head, _, body = path.read_text(encoding="utf-8").partition("\n---\n")
     if not body:   # без шапки — весь файл текст, заголовок из имени
-        return path.stem.split("-", 1)[-1].replace("-", " ").capitalize(), None, head.strip()
+        return {"title": path.stem.split("-", 1)[-1].replace("-", " ").capitalize()}, head.strip()
     meta = {}
     for line in head.splitlines():
         key, sep, value = line.partition(":")
         if sep:
             meta[key.strip().lower()] = value.strip()
-    return meta.get("title", path.stem), meta.get("banner") or None, body.strip()
+    meta.setdefault("title", path.stem)
+    return meta, body.strip()
+
+
+def read_post(path: Path) -> tuple[str, str | None, str]:
+    """(заголовок, баннер или None, текст) из файла news/*.md."""
+    meta, body = parse_post(path)
+    return meta["title"], meta.get("banner") or None, body
+
+
+def post_links(spec: str | None, guild_id: int | None) -> list[tuple[str, str]]:
+    """«Зал команд=123; Сайт=https://…» → [(подпись, адрес)]; id канала — ссылка на канал."""
+    links = []
+    for part in (spec or "").split(";"):
+        label, sep, target = part.partition("=")
+        label, target = label.strip(), target.strip()
+        if not sep or not label or not target:
+            continue
+        if target.isdigit():
+            if not guild_id:
+                continue
+            target = f"https://discord.com/channels/{guild_id}/{target}"
+        if target.startswith(("https://", "http://")):
+            links.append((label[:80], target))
+    return links[:5]
 
 
 def _post_banner(spec: str | None):
@@ -194,12 +222,21 @@ def _post_banner(spec: str | None):
 
 
 class NewsLayout(discord.ui.LayoutView):
-    def __init__(self, title: str, body: str, banner: str | None):
+    """Пост вестей: @everyone, баннер, блоки текста (=== между ними) и кнопки-ссылки."""
+    def __init__(self, title: str, body: str, banner: str | None,
+                 links: list[tuple[str, str]] = (), ping: bool = False):
         super().__init__(timeout=None)
         ui = discord.ui
+        if ping:
+            self.add_item(ui.TextDisplay("@everyone"))
         if banner:
             self.add_item(ui.MediaGallery(discord.MediaGalleryItem("attachment://" + Path(banner).name)))
-        self.add_item(ui.Container(ui.TextDisplay(f"## {title}\n{body}"), accent_colour=CRIMSON))
+        blocks = [b.strip() for b in body.split("\n===\n") if b.strip()] or [""]
+        blocks[0] = f"## {title}\n{blocks[0]}".rstrip()
+        for i, block in enumerate(blocks):
+            self.add_item(ui.Container(ui.TextDisplay(block), accent_colour=CRIMSON if i % 2 == 0 else GOLD))
+        if links:
+            self.add_item(ui.ActionRow(*(ui.Button(label=label, url=url) for label, url in links)))
 
 
 def pending_posts(posted: set[str]) -> list[Path]:
@@ -219,13 +256,21 @@ async def publish_news(guild: discord.Guild) -> int:
         ch = news_channel(guild)
         if not todo or ch is None:
             return 0
+        async with bot.db.execute("SELECT 1 FROM meta WHERE key=?", (RELEASE_DONE_KEY,)) as cur:
+            released = await cur.fetchone() is not None
+        posts = [(path, *parse_post(path)) for path in todo]
+        posts = [post for post in posts if released or post[1].get("after", "").lower() != "release"]
+        if not posts:
+            return 0
         hook = await _court_hook(ch, "Вестник двора", "welcome")
         sent = 0
-        for path in todo:
-            title, spec, body = read_post(path)
-            banner = _post_banner(spec)
+        for path, meta, body in posts:
+            banner = _post_banner(meta.get("banner"))
             files = [discord.File(banner, filename=Path(banner).name)] if banner else []
-            await hook.send(view=NewsLayout(title, body, banner), files=files, wait=True)
+            ping = meta.get("ping", "").lower() in ("everyone", "all", "все")
+            view = NewsLayout(meta["title"], body, banner, post_links(meta.get("links"), guild.id), ping)
+            await hook.send(view=view, files=files, wait=True,
+                            allowed_mentions=discord.AllowedMentions(everyone=ping, users=True, roles=False))
             await bot.db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
                                  (POSTED_KEY.format(path.stem), "1"))
             await bot.db.commit()
@@ -266,7 +311,11 @@ async def _finish_release(inter: discord.Interaction, guild: discord.Guild, summ
         except Exception as ex:
             lines.append(f"Памятка не опубликована: {ex!r}")
     try:
-        await publish_news(guild)
+        await bot.db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (RELEASE_DONE_KEY, "1"))
+        await bot.db.commit()
+        sent = await publish_news(guild)
+        if sent:
+            lines.append(f"В вестях опубликовано постов: **{sent}**.")
     except Exception as ex:
         lines.append(f"Вести не опубликованы: {ex!r}")
     report = "🧹 **Релиз**\n" + "\n".join(f"• {line}" for line in lines)
@@ -292,7 +341,7 @@ async def a_release(inter: discord.Interaction, подтвердить: str = ""
             f"• стереть прогресс всех **{players}** игроков: монеты, опыт, пути, достижения, кольца, "
             f"**{couples}** браков, поручения, сезоны, историю монет, ивент Бала{extra}\n"
             f"• очистить <#{BOT_CHANNEL_ID}> полностью и поставить туда памятку\n"
-            "• создать канал вестей двора\n"
+            "• опубликовать в вестях анонс открытия двора (с отметкой всех)\n"
             "-# Устав, гербы, журнал модерации и настройки каналов не трогаются.\n"
             "Чтобы выполнить: `/эко релиз подтвердить: ВАЙП`"), key=None, nav=False, ephemeral=True)
     summary = await wipe(inter.guild, роли_и_румы)

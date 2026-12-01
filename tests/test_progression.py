@@ -104,6 +104,20 @@ class ProgressionTests(IsolatedAsyncioTestCase):
             self.assertTrue(layout.children)
             news = release.NewsLayout("Заголовок", "Текст", None)
             self.assertTrue(news.children)
+        # настоящий анонс открытия: шапка, отметка всех, ждёт релиза, кнопки, размер в лимите Discord
+        post = Path(release.__file__).resolve().parents[1] / "news" / "2026-12-01-dvor-otkryt.md"
+        meta, body = release.parse_post(post)
+        self.assertEqual((meta["ping"], meta["after"]), ("everyone", "release"))
+        self.assertTrue((Path(release.ROOT) / meta["banner"]).is_file())
+        links = release.post_links(meta["links"], 1)
+        self.assertEqual(len(links), 3)
+        self.assertTrue(all(url.startswith("https://discord.com/channels/1/") for _, url in links))
+        self.assertLess(len(body) + len(meta["title"]), 4000)
+        if art and release.discord.ui and hasattr(release.discord.ui, "LayoutView"):
+            view = release.NewsLayout(meta["title"], body, meta["banner"], links, ping=True)
+            kinds = [type(item).__name__ for item in view.children]
+            self.assertEqual(kinds, ["TextDisplay", "MediaGallery", "Container", "Container",
+                                     "Container", "Container", "ActionRow"])
 
     async def test_marriage_achievement_opens_for_both_partners(self):
         from sd import achievements
