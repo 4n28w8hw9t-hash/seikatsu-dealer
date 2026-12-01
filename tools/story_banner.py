@@ -1,9 +1,11 @@
-"""Собирает баннер бала (1500×480) из вырезанного персонажа: фон, рамка, заголовок и подпись.
+"""Собирает баннер из вырезанного персонажа: фон, рамка, заголовок и подпись — всё по центру колонки.
 
 Персонаж — PNG/WebP с прозрачностью или картинка на зелёном фоне (фон вырежется сам).
+Темы: court — красно-золотые баннеры двора (1200×400, banners/), plate и courtyard — зимний бал (1500×480).
 
     python tools/story_banner.py персонаж.png winter_art/defeat3.jpg "ПОБЕДА НАД КОРОЛЕВОЙ" "Двор отстоял бал"
     python tools/story_banner.py agata.png winter_art/tracker_end.jpg "АГАТА" "Фонарь снова горит" --bg courtyard
+    python tools/story_banner.py chars/quests.webp banners/quests.jpg "ПОРУЧЕНИЯ" "Еженедельные задания двора" --bg court
 """
 import argparse
 from pathlib import Path
@@ -12,12 +14,37 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
-W, H = 1500, 480
-LINE = (157, 176, 198)        # рамка и разделитель
 CREAM = (248, 240, 222)       # заголовок
-SUB = (190, 204, 222)         # подпись
-TEXT_X0, TEXT_X1 = 485, 1437  # колонка текста справа от персонажа
-CHAR_BOX = (18, 16, 478, 468)  # куда вписывается персонаж (низ стоит на рамке)
+WINTER = {
+    "size": (1500, 480),
+    "line": (157, 176, 198),     # рамка и разделитель
+    "gem": (157, 176, 198),      # ромбы
+    "title": CREAM,
+    "sub": (190, 204, 222),
+    "column": (485, 1437),       # колонка текста справа от персонажа
+    "char_box": (18, 16, 478, 468),  # куда вписывается персонаж (низ стоит на рамке)
+    "title_font": (104, 222),    # кегль, базовая линия
+    "sub_font": (44, 336),
+    "divider": 265,
+    "shadow": (5, 8, 18, 150),
+    "zoom": 1.6,                 # высокие фигуры — по бёдра
+}
+COURT = {
+    "size": (1200, 400),
+    "line": (170, 128, 60),
+    "gem": (222, 178, 98),
+    "title": (246, 234, 212),
+    "sub": (216, 174, 106),
+    "column": (440, 1150),
+    "char_box": (24, 20, 404, 390),
+    "title_font": (96, 192),
+    "sub_font": (38, 284),
+    "divider": 228,
+    "shadow": (18, 2, 6, 170),
+    "zoom": 1.0,                 # вырезки двора уже по пояс — целиком по высоте
+    "fit_divider": True,         # линия по длине надписи, а не на всю колонку
+    "title_shadow": True,
+}
 
 
 def cut_green(im):
@@ -47,7 +74,7 @@ def cut_green(im):
     return Image.fromarray(np.dstack([fixed, alpha]).astype(np.uint8), "RGBA")
 
 
-def plate():
+def plate(W=1500, H=480):
     """Тёмно-синяя подложка как у баннеров противников."""
     t = np.linspace(0, 1, W)[None, :, None]
     left, right = np.array([25, 39, 68]), np.array([11, 14, 29])
@@ -55,11 +82,24 @@ def plate():
     return Image.fromarray(np.repeat(grad, H, axis=0).astype(np.uint8), "RGB")
 
 
-def courtyard():
+def courtyard(W=1500, H=480):
     """Двор замка, притемнённый под текст, как у баннеров Агаты и Мирры."""
     with Image.open(ROOT / "winter_art" / "courtyard.jpg") as yard:
         px = np.asarray(yard.convert("RGB").resize((W, H), Image.LANCZOS)).astype(np.float32)
     return Image.fromarray(np.clip(px * 0.42 + (0, 3, 15), 0, 255).astype(np.uint8), "RGB")
+
+
+def court(W=1200, H=400):
+    """Бордовый бархат двора: свет за персонажем слева, к правому краю почти чёрный."""
+    y, x = np.mgrid[0:H, 0:W].astype(np.float32)
+    glow = np.exp(-((x - 250) / 560) ** 2 - ((y - H * 0.52) / 400) ** 2)[..., None]
+    light, dark = np.array([96, 18, 28]), np.array([14, 4, 7])
+    px = dark + (light - dark) * glow
+    px += np.random.default_rng(7).normal(0, 1.2, px.shape)   # лёгкое зерно — без полос в JPEG
+    return Image.fromarray(np.clip(px, 0, 255).astype(np.uint8), "RGB")
+
+
+BACKGROUNDS = {"plate": (plate, WINTER), "courtyard": (courtyard, WINTER), "court": (court, COURT)}
 
 
 def _font(name, size):
@@ -79,44 +119,61 @@ def _diamond(d, x, y, r, fill):
 
 
 def compose(char, title, subtitle, bg="plate", zoom=None):
-    img = courtyard() if bg == "courtyard" else plate()
+    make_bg, t = BACKGROUNDS[bg]
+    W, H = t["size"]
+    img = make_bg(W, H)
     char = cut_green(char)
     char = char.crop(char.getchannel("A").point(lambda v: 255 if v > 40 else 0).getbbox())
-    x0, y0, x1, y1 = CHAR_BOX
+    x0, y0, x1, y1 = t["char_box"]
     # высокую фигуру вписываем по ширине и срезаем ноги рамкой (как на старых баннерах — по бёдра);
     # zoom — во сколько раз крупнее, чем «целиком по высоте», если важное ниже пояса (щит, ладонь)
     fit_h = (y1 - y0) / char.height
-    scale = min((x1 - x0) * 0.94 / char.width, fit_h * (zoom or 1.6))
+    scale = min((x1 - x0) * 0.94 / char.width, fit_h * (zoom or t["zoom"]))
     scale = max(scale, fit_h)
     char = char.resize((round(char.width * scale), round(char.height * scale)), Image.LANCZOS)
     char = char.crop((0, 0, char.width, min(char.height, y1 - y0 - 6)))   # сверху поле 6 px
     pos = ((x0 + x1 - char.width) // 2, y1 - char.height)
     # мягкая тень за персонажем, чтобы он не «висел» на фоне
     shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    shadow.paste((5, 8, 18, 150), pos, char.getchannel("A"))
+    shadow.paste(t["shadow"], pos, char.getchannel("A"))
     img = img.convert("RGBA")
     img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(14)))
     img.alpha_composite(char, pos)
 
-    cx = (TEXT_X0 + TEXT_X1) // 2
+    cx0, cx1 = t["column"]
+    cx = (cx0 + cx1) // 2
     d = ImageDraw.Draw(img)
-    f1 = _fit(d, title, "cormorant-sc-700.ttf", 104, TEXT_X1 - TEXT_X0)
-    f2 = _fit(d, subtitle, "cormorant-sc-600.ttf", 44, TEXT_X1 - TEXT_X0)
-    texts = (((cx, 222), title, f1, CREAM), ((cx, 336), subtitle, f2, SUB))
+    f1 = _fit(d, title, "cormorant-sc-700.ttf", t["title_font"][0], cx1 - cx0)
+    f2 = _fit(d, subtitle, "cormorant-sc-600.ttf", t["sub_font"][0], cx1 - cx0)
+    texts = (((cx, t["title_font"][1]), title, f1, t["title"]), ((cx, t["sub_font"][1]), subtitle, f2, t["sub"]))
     if bg == "courtyard":   # на пёстром фоне — тёмный ореол под текстом
         glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
         g = ImageDraw.Draw(glow)
         for xy, text, font, _ in texts:
             g.text(xy, text, font=font, fill=(4, 8, 20, 230), anchor="ms", stroke_width=6)
         img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(10)))
+    if t.get("title_shadow"):   # заголовок чуть «приподнят» над бархатом
+        drop = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        (x, y), text, font, _ = texts[0]
+        ImageDraw.Draw(drop).text((x + 3, y + 4), text, font=font, fill=(10, 0, 3, 210), anchor="ms")
+        img.alpha_composite(drop.filter(ImageFilter.GaussianBlur(3)))
     d = ImageDraw.Draw(img)
     for xy, text, font, fill in texts:
         d.text(xy, text, font=font, fill=fill, anchor="ms")
-    d.line([(TEXT_X0, 265), (TEXT_X1, 265)], fill=LINE, width=2)
-    _diamond(d, cx, 265, 6, LINE)
-    d.rectangle((10, 10, W - 11, H - 11), outline=LINE, width=2)
+    y = t["divider"]
+    if t.get("fit_divider"):    # линия симметрична центру и чуть длиннее самой длинной надписи
+        half = min(max(d.textlength(title, font=f1), d.textlength(subtitle, font=f2)) / 2 + 60, (cx1 - cx0) / 2)
+        lx0, lx1 = round(cx - half), round(cx + half)
+        d.line([(lx0, y), (lx1, y)], fill=t["line"], width=2)
+        for x in (lx0, lx1):
+            _diamond(d, x, y, 4, t["gem"])
+        _diamond(d, cx, y, 6, t["gem"])
+    else:
+        d.line([(cx0, y), (cx1, y)], fill=t["line"], width=2)
+        _diamond(d, cx, y, 6, t["gem"])
+    d.rectangle((10, 10, W - 11, H - 11), outline=t["line"], width=2)
     for x, y in ((10, 10), (W - 11, 10), (10, H - 11), (W - 11, H - 11)):
-        _diamond(d, x, y, 7, LINE)
+        _diamond(d, x, y, 7, t["gem"])
     return img.convert("RGB")
 
 
@@ -126,8 +183,8 @@ def main():
     p.add_argument("out")
     p.add_argument("title")
     p.add_argument("subtitle")
-    p.add_argument("--bg", choices=("plate", "courtyard"), default="plate")
-    p.add_argument("--zoom", type=float, help="1 — фигура целиком, 1.3 — чуть крупнее; по умолчанию по бёдра")
+    p.add_argument("--bg", choices=tuple(BACKGROUNDS), default="plate")
+    p.add_argument("--zoom", type=float, help="1 — фигура целиком по высоте, больше — крупнее (низ срежет рамка)")
     a = p.parse_args()
     with Image.open(a.char) as char:
         compose(char, a.title, a.subtitle, a.bg, a.zoom).save(a.out, quality=92)
