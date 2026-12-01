@@ -278,7 +278,7 @@ async def _finish_release(inter: discord.Interaction, guild: discord.Guild, summ
 
 
 @app_commands.command(name="релиз", description="Полный вайп базы игроков и чистый канал команд")
-@app_commands.checks.has_permissions(administrator=True)
+@app_commands.check(lambda inter: _is_admin(inter.user))
 @app_commands.describe(подтвердить="Напиши ВАЙП, чтобы выполнить. Без этого — только предпросмотр",
                        роли_и_румы="Удалить роли игроков и лав-румы и снять роль пары (по умолчанию — да)")
 async def a_release(inter: discord.Interaction, подтвердить: str = "", роли_и_румы: bool = True):
@@ -299,6 +299,11 @@ async def a_release(inter: discord.Interaction, подтвердить: str = ""
     await reply(inter, f"✅ {summary}\nЧищу канал команд и ставлю памятку — отчёт придёт сюда и в журнал.",
                 key=None, nav=False, ephemeral=True)
     asyncio.get_running_loop().create_task(_finish_release(inter, inter.guild, summary))
+
+
+def _is_admin(member) -> bool:
+    """Вайп — только право «Администратор» (у владельца сервера оно есть всегда), не вся стража."""
+    return bool(getattr(getattr(member, "guild_permissions", None), "administrator", False))
 
 
 def register(group: app_commands.Group):

@@ -10,20 +10,22 @@ from .menu import menu_page
 
 
 # ═════════ Админ-команды ═════════
-admin = app_commands.Group(name="эко", description="Управление монетами",
-                           default_permissions=discord.Permissions(administrator=True),
+# Группа видна в списке всем (как /админ): скрытие через default_permissions прятало её
+# от стражи без права «Администратор». Выполнить может только стража или администратор.
+admin = app_commands.Group(name="эко", description="Канцелярия: монеты, сброс и релиз (только стража)",
                            guild_only=True)
+staff_only = app_commands.check(lambda inter: is_staff(inter.user))
 
 
 @admin.command(name="выдать", description="Выдать монеты")
-@app_commands.checks.has_permissions(administrator=True)
+@staff_only
 async def a_give(inter: discord.Interaction, участник: discord.Member, сумма: app_commands.Range[int, 1, 1_000_000_000]):
     await bot.adjust_staff_balance(inter.guild_id, участник.id, сумма)
     await reply(inter, f"✅ Выдано {участник.mention}: **{fmt(сумма)}**", key=None, nav=False)
 
 
 @admin.command(name="забрать", description="Забрать монеты из кошелька")
-@app_commands.checks.has_permissions(administrator=True)
+@staff_only
 async def a_take(inter: discord.Interaction, участник: discord.Member, сумма: app_commands.Range[int, 1, 1_000_000_000]):
     if not await bot.adjust_staff_balance(inter.guild_id, участник.id, -сумма):
         return await reply(inter, "В кошельке участника недостаточно монет.", key=None, nav=False)
@@ -48,7 +50,7 @@ async def reset_profile(guild, member_id):
 
 
 @admin.command(name="сбросить", description="Сбросить прогресс участника")
-@app_commands.checks.has_permissions(administrator=True)
+@staff_only
 @app_commands.describe(подтвердить="Сбросить прогресс, личные кольца и текущий брак")
 async def a_reset(inter: discord.Interaction, участник: discord.Member, подтвердить: bool = False):
     if not подтвердить:
@@ -59,7 +61,7 @@ async def a_reset(inter: discord.Interaction, участник: discord.Member, 
 
 
 @admin.command(name="роль_удалить", description="Удалить роль, созданную игроком")
-@app_commands.checks.has_permissions(administrator=True)
+@staff_only
 @app_commands.describe(роль="Какую роль удалить")
 async def a_del_role(inter: discord.Interaction, роль: discord.Role):
     cur = await bot.db.execute("SELECT id FROM custom_roles WHERE guild_id=? AND role_id=?",
@@ -73,7 +75,7 @@ async def a_del_role(inter: discord.Interaction, роль: discord.Role):
 
 
 @admin.command(name="панель", description="Поставить в этот канал постоянное меню с кнопками")
-@app_commands.checks.has_permissions(administrator=True)
+@staff_only
 async def a_panel(inter: discord.Interaction):
     try:
         sent = False
@@ -95,7 +97,7 @@ async def a_panel(inter: discord.Interaction):
 
 
 @admin.command(name="перенести_летопись", description="Перенести записи в Журнал и удалить старую Летопись")
-@app_commands.checks.has_permissions(administrator=True)
+@staff_only
 @app_commands.describe(подтвердить="Подтвердить удаление Летописи после копирования записей")
 async def a_move_chronicle(inter: discord.Interaction, подтвердить: bool):
     if not подтвердить:
@@ -112,7 +114,7 @@ bot.tree.add_command(admin)
 @bot.tree.error
 async def on_app_error(inter: discord.Interaction, error: app_commands.AppCommandError):
     # подробности ошибки — только в журнал, игрокам показываем общий текст
-    msg = "Нет прав на эту команду" if isinstance(error, app_commands.MissingPermissions) \
+    msg = "Нет прав на эту команду" if isinstance(error, app_commands.CheckFailure) \
         else "Что-то пошло не так, попробуй ещё раз"
     print("Ошибка команды:", repr(error))
     try:
