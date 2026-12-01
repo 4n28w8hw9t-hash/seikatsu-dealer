@@ -64,6 +64,47 @@ class ProgressionTests(IsolatedAsyncioTestCase):
         self.assertTrue({"pair10", "pair25", "pair50"} <= set(other))
         self.assertNotIn("complete", other)
 
+    async def test_release_wipe_clears_players_and_keeps_service_tables(self):
+        from sd import release
+
+        await core.bot.adjust_staff_balance(7, 1, 500)
+        async with core.bot.transaction() as db:
+            await db.execute("INSERT INTO marriages(guild_id,a,b,since,ring,xp) VALUES(7,1,2,1,'silver',0)")
+            await db.execute("INSERT INTO meta(key,value) VALUES('rules_v3_1','42')")
+            await db.execute("INSERT INTO winter26_rings(g,u) VALUES(7,1)")
+        guild = SimpleNamespace(id=7)
+        with patch.object(release, "save_backup", AsyncMock()) as backup:
+            text = await release.wipe(guild, discord_too=False)
+        backup.assert_awaited_once()
+        self.assertIn("игроков **1**", text)
+        for table in ("users", "marriages", "winter26_rings", "coin_history"):
+            async with core.bot.db.execute(f"SELECT COUNT(*) FROM {table}") as cur:
+                self.assertEqual((await cur.fetchone())[0], 0, table)
+        async with core.bot.db.execute("SELECT value FROM meta WHERE key='rules_v3_1'") as cur:
+            self.assertEqual((await cur.fetchone())[0], "42")
+        self.assertEqual((await core.bot.get_user(7, 1))["balance"], core.START_BALANCE)
+
+    async def test_news_posts_parse_and_memo_builds(self):
+        from tempfile import TemporaryDirectory
+        from sd import release
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "README.md").write_text("справка", encoding="utf-8")
+            (root / "2026-12-05-bal.md").write_text(
+                "title: Бал зимней луны\nbanner: menu\n---\nТекст **поста**\n", encoding="utf-8")
+            (root / "2026-12-01-start.md").write_text("Просто текст", encoding="utf-8")
+            with patch.object(release, "NEWS_DIR", root):
+                todo = release.pending_posts({"2026-12-01-start"})
+            self.assertEqual([p.name for p in todo], ["2026-12-05-bal.md"])
+            self.assertEqual(release.read_post(todo[0]), ("Бал зимней луны", "menu", "Текст **поста**"))
+            self.assertEqual(release.read_post(root / "2026-12-01-start.md")[2], "Просто текст")
+        if art and release.discord.ui and hasattr(release.discord.ui, "LayoutView"):
+            layout = release.MemoLayout(None, banner=False)
+            self.assertTrue(layout.children)
+            news = release.NewsLayout("Заголовок", "Текст", None)
+            self.assertTrue(news.children)
+
     async def test_marriage_achievement_opens_for_both_partners(self):
         from sd import achievements
 

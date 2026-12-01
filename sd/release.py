@@ -1,0 +1,305 @@
+"""Релиз: полный вайп базы игроков, чистый канал команд с памяткой и посты в «Вести двора».
+
+/эко релиз            — показать, что будет сделано (ничего не трогает)
+/эко релиз ВАЙП       — сделать: резервная копия → вайп → очистка канала команд → памятка
+
+Вести двора: каждый файл news/*.md публикуется ботом один раз (вебхук «Вестник двора»).
+Формат файла:
+    title: Заголовок
+    banner: winter_art/defeat3.jpg     ← необязательно: путь в репозитории или имя баннера (menu, welcome …)
+    ---
+    Текст поста (markdown Discord).
+"""
+import asyncio
+import os
+from pathlib import Path
+
+import discord
+from discord import app_commands
+
+from . import levels
+from .backups import save_backup
+from .core import BOT_CHANNEL_ID, DB_PATH, bot, bot_channel, reply
+
+ROOT = Path(__file__).resolve().parents[1]
+NEWS_DIR = ROOT / "news"
+CRIMSON = discord.Color.from_rgb(150, 30, 40)
+GOLD = discord.Color.from_rgb(212, 168, 92)
+# что не трогаем при вайпе: служебные метки (id панелей, каналов), журнал модерации,
+# магазин админов и очередь удаления каналов
+KEEP_TABLES = {"meta", "moderation_events", "shop", "room_cleanup", "sqlite_sequence"}
+MEMO_KEY = "cmd_memo_v1_{}"
+NEWS_CHANNEL_ID = 1577282786740535356   # 📯 вести двора — пишет только бот
+POSTED_KEY = "news_posted:{}"
+_news_lock = asyncio.Lock()
+
+
+# ═════════ вайп ═════════
+async def wipe_tables(db) -> dict[str, int]:
+    """Удаляет все строки из таблиц игроков. Возвращает {таблица: сколько строк было}."""
+    async with db.execute("SELECT name FROM sqlite_master WHERE type='table'") as cur:
+        tables = [name for (name,) in await cur.fetchall() if name not in KEEP_TABLES]
+    counts = {}
+    for name in tables:
+        async with db.execute(f'SELECT COUNT(*) FROM "{name}"') as cur:
+            counts[name] = (await cur.fetchone())[0]
+        await db.execute(f'DELETE FROM "{name}"')
+    return counts
+
+
+async def _preview(guild_id: int) -> tuple[int, int, int]:
+    async def one(sql):
+        async with bot.db.execute(sql, (guild_id,)) as cur:
+            return (await cur.fetchone())[0]
+    return (await one("SELECT COUNT(*) FROM users WHERE guild_id=?"),
+            await one("SELECT COUNT(*) FROM marriages WHERE guild_id=?"),
+            await one("SELECT COUNT(*) FROM custom_roles WHERE guild_id=?"))
+
+
+async def _discord_cleanup(guild: discord.Guild) -> tuple[int, int]:
+    """Снимает роль пары, удаляет лав-румы и роли игроков. Возвращает (рум, ролей)."""
+    from .marriage import COUPLE_ROLE_ID, delete_retired_room, set_couple_role
+    async with bot.db.execute("SELECT a,b,room_id FROM marriages WHERE guild_id=?", (guild.id,)) as cur:
+        couples = await cur.fetchall()
+    rooms = 0
+    for a, b, room_id in couples:
+        await set_couple_role(guild.id, (a, b), False)
+        if room_id and await delete_retired_room(guild, room_id):
+            rooms += 1
+    role = guild.get_role(COUPLE_ROLE_ID)   # на случай, если у кого-то роль пары осталась после беты
+    for member in list(role.members) if role else []:
+        try:
+            await member.remove_roles(role, reason="Релиз: вайп")
+        except discord.HTTPException:
+            pass
+    async with bot.db.execute("SELECT role_id FROM custom_roles WHERE guild_id=?", (guild.id,)) as cur:
+        role_ids = [rid for (rid,) in await cur.fetchall()]
+    removed = 0
+    for rid in role_ids:
+        r = guild.get_role(rid)
+        if r is None:
+            continue
+        try:
+            await r.delete(reason="Релиз: вайп ролей игроков")
+            removed += 1
+        except discord.HTTPException as ex:
+            print("Роль игрока не удалена:", rid, repr(ex))
+    return rooms, removed
+
+
+async def wipe(guild: discord.Guild, discord_too: bool = True) -> str:
+    await save_backup(DB_PATH)   # копия в backups/ рядом с базой — на случай отката
+    rooms = roles = 0
+    if discord_too:
+        rooms, roles = await _discord_cleanup(guild)
+    async with bot.transaction() as db:
+        counts = await wipe_tables(db)
+    levels.msg_pending.clear()
+    bot.msg_cd.clear()
+    from .marriage import room_empty_since
+    room_empty_since.clear()
+    players = counts.get("users", 0)
+    text = f"База очищена: игроков **{players}**, браков **{counts.get('marriages', 0)}**"
+    if discord_too:
+        text += f", удалено лав-рум **{rooms}**, ролей игроков **{roles}**"
+    return text + ". Резервная копия сохранена в backups/."
+
+
+# ═════════ канал команд: очистка и памятка ═════════
+def _banner(key):
+    path = getattr(bot, "banners", {}).get(key)
+    return path if path and os.path.exists(path) else None
+
+
+def news_channel(guild: discord.Guild | None):
+    ch = guild.get_channel(NEWS_CHANNEL_ID) if guild else None
+    return ch if isinstance(ch, discord.TextChannel) else None
+
+
+class MemoLayout(discord.ui.LayoutView):
+    """Памятка в канале команд: баннер, что здесь делать, с чего начать."""
+    def __init__(self, guild: discord.Guild | None = None, banner: bool = True):
+        super().__init__(timeout=None)
+        ui = discord.ui
+        if banner:
+            self.add_item(ui.MediaGallery(discord.MediaGalleryItem("attachment://menu.jpg")))
+        news = news_channel(guild)
+        self.add_item(ui.Container(ui.TextDisplay(
+            "## Зал команд\n"
+            "Здесь двор говорит с ботом **Seikatsu Dealer**. Все команды бота работают только в этом канале — "
+            "в других залах бот тихо подскажет дорогу сюда.\n"
+            "-# Обычные разговоры — в общих залах: сообщения здесь бот не читает и опыт за них не даёт."),
+            accent_colour=CRIMSON))
+        self.add_item(ui.Container(ui.TextDisplay(
+            "### С чего начать\n"
+            "**/меню** — все разделы двора кнопками\n"
+            "**/профиль** — уровень, титул, монеты и витрина\n"
+            "**/путь** — выбери Знать или Веру: от них зависят титулы\n"
+            "**/служба** и **/награда** — жалованье и ежедневная награда\n"
+            "**/поручения** — недельные задания с наградой\n"
+            "**/помощь** — подробно обо всём"), accent_colour=GOLD))
+        self.add_item(ui.Container(ui.TextDisplay(
+            "### Как растёт уровень\n"
+            "Опыт идёт за общение в залах и время в голосовых каналах. С уровнем открываются титулы, "
+            "достижения и роли, а монеты можно тратить на кольца, свои роли и дуэли.\n"
+            "### Брак\n"
+            "**/брак** — предложение руки и сердца. У пары общий уровень, лав-рума и общие достижения."),
+            accent_colour=GOLD))
+        tail = f"Новости и ивенты двора — в {news.mention}.\n" if news else ""
+        self.add_item(ui.Container(ui.TextDisplay(
+            "### Правила зала\n"
+            "Не спамь командами и кнопками — у бота есть антиспам. Ошибка или вопрос — пиши страже.\n"
+            f"-# {tail}Это сообщение обновляется само."),
+            accent_colour=discord.Color.from_rgb(110, 20, 28)))
+
+
+async def publish_memo(ch: discord.TextChannel):
+    from .admin import publish_court_panel
+    banner = _banner("menu") or _banner("help")
+    await publish_court_panel(ch, MEMO_KEY.format(ch.id), "Привратник двора", "menu", banner,
+                              MemoLayout(ch.guild, banner is not None))
+
+
+async def purge_channel(ch: discord.TextChannel) -> int:
+    """Удаляет все сообщения канала (старше 14 дней — по одному, это медленнее)."""
+    total = 0
+    while True:
+        deleted = await ch.purge(limit=500, bulk=True, reason="Релиз: чистый канал команд")
+        total += len(deleted)
+        if len(deleted) < 500:
+            return total
+
+
+# ═════════ «Вести двора»: посты из news/*.md ═════════
+def read_post(path: Path) -> tuple[str, str | None, str]:
+    """(заголовок, баннер или None, текст) из файла news/*.md."""
+    head, _, body = path.read_text(encoding="utf-8").partition("\n---\n")
+    if not body:   # без шапки — весь файл текст, заголовок из имени
+        return path.stem.split("-", 1)[-1].replace("-", " ").capitalize(), None, head.strip()
+    meta = {}
+    for line in head.splitlines():
+        key, sep, value = line.partition(":")
+        if sep:
+            meta[key.strip().lower()] = value.strip()
+    return meta.get("title", path.stem), meta.get("banner") or None, body.strip()
+
+
+def _post_banner(spec: str | None):
+    if not spec:
+        return None
+    path = ROOT / spec
+    if path.is_file():
+        return str(path)
+    return _banner(spec)
+
+
+class NewsLayout(discord.ui.LayoutView):
+    def __init__(self, title: str, body: str, banner: str | None):
+        super().__init__(timeout=None)
+        ui = discord.ui
+        if banner:
+            self.add_item(ui.MediaGallery(discord.MediaGalleryItem("attachment://" + Path(banner).name)))
+        self.add_item(ui.Container(ui.TextDisplay(f"## {title}\n{body}"), accent_colour=CRIMSON))
+
+
+def pending_posts(posted: set[str]) -> list[Path]:
+    if not NEWS_DIR.is_dir():
+        return []
+    return [p for p in sorted(NEWS_DIR.glob("*.md"))
+            if p.name.lower() != "readme.md" and p.stem not in posted]
+
+
+async def publish_news(guild: discord.Guild) -> int:
+    """Публикует ещё не опубликованные посты news/*.md. Возвращает, сколько отправлено."""
+    from .admin import _court_hook
+    async with _news_lock:
+        async with bot.db.execute("SELECT key FROM meta WHERE key LIKE 'news_posted:%'") as cur:
+            posted = {key.split(":", 1)[1] for (key,) in await cur.fetchall()}
+        todo = pending_posts(posted)
+        ch = news_channel(guild)
+        if not todo or ch is None:
+            return 0
+        hook = await _court_hook(ch, "Вестник двора", "welcome")
+        sent = 0
+        for path in todo:
+            title, spec, body = read_post(path)
+            banner = _post_banner(spec)
+            files = [discord.File(banner, filename=Path(banner).name)] if banner else []
+            await hook.send(view=NewsLayout(title, body, banner), files=files, wait=True)
+            await bot.db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                                 (POSTED_KEY.format(path.stem), "1"))
+            await bot.db.commit()
+            sent += 1
+        return sent
+
+
+@bot.listen("on_ready")
+async def _release_startup():
+    for guild in bot.guilds:
+        try:
+            await publish_news(guild)
+        except Exception as ex:
+            print("Вести не опубликованы:", repr(ex))
+        ch = bot_channel(guild)
+        if isinstance(ch, discord.TextChannel):
+            try:
+                await publish_memo(ch)
+            except Exception as ex:
+                print("Памятка канала команд не опубликована:", repr(ex))
+
+
+# ═════════ /эко релиз ═════════
+async def _finish_release(inter: discord.Interaction, guild: discord.Guild, summary: str):
+    """Долгая часть вне общей очереди команд: очистка канала, памятка, канал вестей."""
+    from .chronicle import jlog
+    lines = [summary]
+    ch = guild.get_channel(BOT_CHANNEL_ID)
+    if isinstance(ch, discord.TextChannel):
+        try:
+            removed = await purge_channel(ch)
+            lines.append(f"Канал {ch.mention} очищен: удалено сообщений **{removed}**.")
+        except discord.HTTPException as ex:
+            lines.append(f"Канал команд очищен не полностью — нужно право «Управлять сообщениями» ({ex}).")
+        try:
+            await publish_memo(ch)
+            lines.append("Памятка опубликована.")
+        except Exception as ex:
+            lines.append(f"Памятка не опубликована: {ex!r}")
+    try:
+        await publish_news(guild)
+    except Exception as ex:
+        lines.append(f"Вести не опубликованы: {ex!r}")
+    report = "🧹 **Релиз**\n" + "\n".join(f"• {line}" for line in lines)
+    jlog(guild, report, discord.Color.gold())
+    try:
+        await inter.followup.send(report, ephemeral=True)
+    except discord.HTTPException:
+        pass   # прошло больше 15 минут — отчёт есть в журнале стражи
+
+
+@app_commands.command(name="релиз", description="Полный вайп базы игроков и чистый канал команд")
+@app_commands.checks.has_permissions(administrator=True)
+@app_commands.describe(подтвердить="Напиши ВАЙП, чтобы выполнить. Без этого — только предпросмотр",
+                       роли_и_румы="Удалить роли игроков и лав-румы и снять роль пары (по умолчанию — да)")
+async def a_release(inter: discord.Interaction, подтвердить: str = "", роли_и_румы: bool = True):
+    players, couples, roles = await _preview(inter.guild_id)
+    if подтвердить.strip().upper() != "ВАЙП":
+        extra = (f"\n• удалить **{roles}** ролей игроков и лав-румы, снять роль пары"
+                 if роли_и_румы else "\n• роли игроков и лав-румы останутся в Discord")
+        return await reply(inter, (
+            "**Предпросмотр релиза** — пока ничего не сделано.\n"
+            f"• сохранить резервную копию базы\n"
+            f"• стереть прогресс всех **{players}** игроков: монеты, опыт, пути, достижения, кольца, "
+            f"**{couples}** браков, поручения, сезоны, историю монет, ивент Бала{extra}\n"
+            f"• очистить <#{BOT_CHANNEL_ID}> полностью и поставить туда памятку\n"
+            "• создать канал вестей двора\n"
+            "-# Устав, гербы, журнал модерации и настройки каналов не трогаются.\n"
+            "Чтобы выполнить: `/эко релиз подтвердить: ВАЙП`"), key=None, nav=False, ephemeral=True)
+    summary = await wipe(inter.guild, роли_и_румы)
+    await reply(inter, f"✅ {summary}\nЧищу канал команд и ставлю памятку — отчёт придёт сюда и в журнал.",
+                key=None, nav=False, ephemeral=True)
+    asyncio.get_running_loop().create_task(_finish_release(inter, inter.guild, summary))
+
+
+def register(group: app_commands.Group):
+    group.add_command(a_release)
