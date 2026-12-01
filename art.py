@@ -741,10 +741,6 @@ def profile_card(banner_path, data: dict, avatar: bytes | None = None,
     accent, dark = theme.get("accent", P_GOLD), theme.get("accent_d", P_GOLD_D)
     solid = theme.get("solid", theme.get("panel", P_PANEL))
     badges = data.get("showcase") or []
-    rings = data.get("rings") or []
-    ring_top = H - 52
-    if rings:
-        H += 75 if badges else 30
     if "art" in theme:
         img = _winter_bg(skin, W, H)
     elif skin:
@@ -804,10 +800,12 @@ def profile_card(banner_path, data: dict, avatar: bytes | None = None,
     y = _bar(d, tx, 140, right, data["have"], max(1, data["need"]),
              f"Опыт {data['have']:,} / {data['need']:,}".replace(",", " "),
              accent, dark, theme.get("right", (12, 4, 6)))
-    _cells(img, d, data["cells"], tx, y + 22, right, cols=2, panel=theme.get("panel", P_PANEL),
-           accent=accent, muted=theme.get("muted", P_MUTED))
-    if rings:
-        _ring_strip(img, d, rings, tx, ring_top, right, "КОЛЛЕКЦИЯ КОЛЕЦ", solid, accent, dark)
+    # плитки делят всю высоту до витрины (или до рамки) — без наползания на значки
+    rows = -(-len(data["cells"]) // 2)
+    bottom = (H - 57 if badges else H - 24) - 14
+    cell_h = max(60, min(78, (bottom - y - 22 - 10 * (rows - 1)) // max(1, rows)))
+    _cells(img, d, data["cells"], tx, y + 22, right, cols=2, h=cell_h, gap=10,
+           panel=theme.get("panel", P_PANEL), accent=accent, muted=theme.get("muted", P_MUTED))
     if badges:
         gap = 10
         width = (right - tx - 2 * gap) / 3

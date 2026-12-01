@@ -110,6 +110,39 @@ async def unlock(guild_id: int, user_id: int) -> list[str]:
     return new
 
 
+async def unlock_pair(guild_id: int, user_id: int):
+    """unlock игрока; если открылось брачное достижение — сразу и у супруга (уровень брака общий).
+
+    Возвращает (новые игрока, id супруга или None, новые супруга)."""
+    new = await unlock(guild_id, user_id)
+    if not any(key in MARRIAGE_ACHIEVEMENTS for key in new):
+        return new, None, []
+    from .marriage import get_marriage, other_of
+    mar = await get_marriage(guild_id, user_id)
+    if not mar:
+        return new, None, []
+    partner = other_of(mar, user_id)
+    return new, partner, await unlock(guild_id, partner)
+
+
+def pair_announce(user_id: int, new: list[str], partner: int | None, partner_new: list[str]) -> str:
+    """Объявление: общие достижения пары — одной строкой на обоих, остальное — каждому своё."""
+    def head(who, verb, keys):
+        noun = "достижение" if len(keys) == 1 else "достижения"
+        return f"🏅 {who} {verb} {noun}!\n{unlocked_text(keys)}"
+    shared = [key for key in new if key in partner_new]
+    own = [key for key in new if key not in shared]
+    rest = [key for key in partner_new if key not in shared]
+    parts = []
+    if shared:
+        parts.append(head(f"<@{user_id}> и <@{partner}>", "открывают", shared))
+    if own:
+        parts.append(head(f"<@{user_id}>", "открывает", own))
+    if rest:
+        parts.append(head(f"<@{partner}>", "открывает", rest))
+    return "\n\n".join(parts)
+
+
 def unlocked_text(new: list[str]) -> str:
     lines = []
     for k in new:
@@ -124,8 +157,15 @@ async def notify(inter: discord.Interaction):
     """После каждой команды и кнопки: проверить достижения игрока и сообщить о новых."""
     if not inter.guild_id or not inter.response.is_done():
         return
-    new = await unlock(inter.guild_id, inter.user.id)
-    if new:
+    new, partner, partner_new = await unlock_pair(inter.guild_id, inter.user.id)
+    if partner_new:   # открыли вдвоём — объявляем обоих
+        try:
+            e = embed("🏅 Достижение пары", pair_announce(inter.user.id, new, partner, partner_new),
+                      discord.Color.gold())
+            await inter.followup.send(embed=e)
+        except discord.HTTPException:
+            pass
+    elif new:
         try:
             e = embed("🏅 Новое достижение" if len(new) == 1 else "🏅 Новые достижения",
                       unlocked_text(new), discord.Color.gold())

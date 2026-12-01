@@ -64,6 +64,24 @@ class ProgressionTests(IsolatedAsyncioTestCase):
         self.assertTrue({"pair10", "pair25", "pair50"} <= set(other))
         self.assertNotIn("complete", other)
 
+    async def test_marriage_achievement_opens_for_both_partners(self):
+        from sd import achievements
+
+        g = 7
+        for uid in (1, 2):
+            await core.bot.get_user(g, uid)
+        async with core.bot.transaction() as db:
+            await db.execute("INSERT INTO marriages(guild_id,a,b,since,ring,xp) VALUES(7,1,2,1,'silver',?)",
+                             (levels.xp_for(10),))
+        new, partner, partner_new = await achievements.unlock_pair(g, 1)
+        self.assertEqual(partner, 2)
+        self.assertTrue({"married", "pair10"} <= set(new) & set(partner_new))
+        text = achievements.pair_announce(1, new, partner, partner_new)
+        self.assertIn("<@1> и <@2> открывают", text)
+        self.assertNotIn("<@2> открывает", text)
+        # второй раз — ничего нового и без объявления
+        self.assertEqual(await achievements.unlock_pair(g, 2), ([], None, []))
+
     async def test_rings_purchase_profiles_collection_and_dropdown(self):
         from io import BytesIO
         from PIL import Image
@@ -92,13 +110,13 @@ class ProgressionTests(IsolatedAsyncioTestCase):
                 await economy.profile.callback(inter, target)
                 data = renderer.call_args.args[1]
                 image = sent.call_args.kwargs["image"][1]
-                return data["rings"], Image.open(BytesIO(image)).height
+                return "rings" in data, Image.open(BytesIO(image)).height
 
-        self.assertEqual(await profile(user), ([("Золото", "ring_gold")], 630))
+        self.assertEqual(await profile(user), (False, 600))
         async with core.bot.transaction() as db:
             await db.execute("INSERT INTO marriages(guild_id,a,b,since,ring,bond_ring,xp) VALUES(7,1,2,42,'ruby','ruby',0)")
         self.assertEqual(await marriage.purchase_ring(7, 2, "gold"), "owned")
-        self.assertEqual(await profile(partner), ([], 600))
+        self.assertEqual(await profile(partner), (False, 600))
         custom = {"sd_ring_silver": "<:sd_ring_silver:123456789012345678>", "sd_ring_gold": "<:sd_ring_gold:234567890123456789>"}
         with patch.object(core.bot, "emo", custom):
             select = marriage.ring_action_select("ruby", {"ruby", "gold"}, paired=True)
@@ -111,8 +129,8 @@ class ProgressionTests(IsolatedAsyncioTestCase):
         ):
             await marriage.ring_action(inter, "gift:gold")
             await marriage.ring_action(inter, "wear:gold")
-        self.assertEqual(await profile(partner), ([("Золото", "ring_gold")], 630))
-        self.assertEqual(await profile(user), ([], 600))
+        self.assertEqual(await profile(partner), (False, 600))
+        self.assertEqual(await profile(user), (False, 600))
         self.assertEqual((await marriage.get_marriage(7, 1))["ring"], "gold")
 
     async def test_quest_reward_is_paid_once(self):

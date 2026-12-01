@@ -153,13 +153,13 @@ async def on_message(message: discord.Message):
         return
     bot.msg_cd[key] = now
     lvl = await add_xp(*key, random.randint(*XP_MSG), msgs=msg_pending.pop(key, 0))
-    from .achievements import unlock, unlocked_text
-    new = await unlock(*key)
+    from .achievements import pair_announce, unlock_pair
+    new, partner, partner_new = await unlock_pair(*key)
     out = bot_channel(message.guild) or message.channel   # объявления — в канал бота
-    if new:
+    if new or partner_new:
         try:
             await out.send(
-                iconize(f"🏅 {message.author.mention} открывает достижение!\n{unlocked_text(new)}"),
+                iconize(pair_announce(message.author.id, new, partner, partner_new)),
                 allowed_mentions=discord.AllowedMentions(users=False))
         except discord.HTTPException:
             pass
