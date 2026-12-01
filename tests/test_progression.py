@@ -104,10 +104,10 @@ class ProgressionTests(IsolatedAsyncioTestCase):
             self.assertTrue(layout.children)
             news = release.NewsLayout("Заголовок", "Текст", None)
             self.assertTrue(news.children)
-        # настоящий анонс открытия: шапка, отметка всех, ждёт релиза, кнопки, размер в лимите Discord
+        # настоящий анонс открытия: шапка, отметка всех, кнопки, размер в лимите Discord
         post = Path(release.__file__).resolve().parents[1] / "news" / "2026-12-01-dvor-otkryt.md"
         meta, body = release.parse_post(post)
-        self.assertEqual((meta["ping"], meta["after"]), ("everyone", "release"))
+        self.assertEqual((meta["ping"], meta.get("after")), ("everyone", None))
         self.assertTrue((Path(release.ROOT) / meta["banner"]).is_file())
         links = release.post_links(meta["links"], 1)
         self.assertEqual(len(links), 3)
