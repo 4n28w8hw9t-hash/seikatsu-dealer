@@ -369,6 +369,41 @@ class ProgressionTests(IsolatedAsyncioTestCase):
         self.assertIn("Флуд", description)
         self.assertNotIn("Другая причина", description)
 
+    async def test_admin_panel_holds_all_staff_tools(self):
+        from sd import admin, release, staff_court
+        names = {c.name for c in core.bot.tree.get_commands()}
+        self.assertIn("админ", names)
+        self.assertNotIn("эко", names)   # всё переехало в /админ
+        params = {p.name for p in core.bot.tree.get_command("админ").parameters}
+        self.assertEqual(params, {"участник", "раздел"})
+        section = admin.StaffSection(1, None, "court")
+        self.assertEqual([o.value for o in section.options], ["profile", "moderation", "court"])
+
+        staff = SimpleNamespace(id=1, mention="<@1>", guild_permissions=SimpleNamespace(administrator=False),
+                                roles=[SimpleNamespace(id=next(iter(admin.ADMIN_ROLES)))])
+        boss = SimpleNamespace(id=1, guild_permissions=SimpleNamespace(administrator=True), roles=[])
+        self.assertTrue(staff_court.CourtView(1, admin=False).b_release.disabled)
+        self.assertFalse(staff_court.CourtView(1, admin=True).b_release.disabled)
+
+        inter = SimpleNamespace(user=staff, guild=SimpleNamespace(id=7), guild_id=7,
+                                response=SimpleNamespace(is_done=lambda: True, defer=AsyncMock()))
+        view = staff_court.CourtView(1)
+        with patch.object(staff_court, "edit_staff_page", AsyncMock()) as edit, \
+                patch.object(release, "publish_news", AsyncMock(return_value=2)), \
+                patch("sd.chronicle.jlog"):
+            await view.b_news.callback(inter)
+        page = edit.await_args.args[1]
+        self.assertEqual(page.title, "Двор")
+        self.assertIn("новых постов: **2**", page.description)
+        self.assertTrue(edit.await_args.args[3].b_release.disabled)   # у стражи без «Администратора»
+
+        release_view = staff_court.ReleaseView(view)
+        sent = AsyncMock()
+        inter.response = SimpleNamespace(send_message=sent)
+        self.assertFalse(await release_view.interaction_check(inter))   # вайп — только администратор
+        inter.user = boss
+        self.assertTrue(await release_view.interaction_check(inter))
+
     async def test_backup_contains_live_wallet(self):
         await core.bot.adjust_staff_balance(7, 1, 25)
         await save_backup(self.path)

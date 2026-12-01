@@ -1,37 +1,12 @@
-"""Команды админов /эко и обработка ошибок команд."""
+"""Канцелярия /админ: профиль участника, модерация, двор; обработка ошибок команд."""
 import discord
 from discord import app_commands
 
-from .chronicle import move_old_chronicle
-from .core import V2, bot, build_classic, build_page, fmt, reply
-from .market import delete_role
+from .core import bot, reply
 from .marriage import finish_dissolve, get_marriage, retire_marriage
-from .menu import menu_page
 
 
-# ═════════ Админ-команды ═════════
-# Группа видна в списке всем (как /админ): скрытие через default_permissions прятало её
-# от стражи без права «Администратор». Выполнить может только стража или администратор.
-admin = app_commands.Group(name="эко", description="Канцелярия: монеты, сброс и релиз (только стража)",
-                           guild_only=True)
-staff_only = app_commands.check(lambda inter: is_staff(inter.user))
-
-
-@admin.command(name="выдать", description="Выдать монеты")
-@staff_only
-async def a_give(inter: discord.Interaction, участник: discord.Member, сумма: app_commands.Range[int, 1, 1_000_000_000]):
-    await bot.adjust_staff_balance(inter.guild_id, участник.id, сумма)
-    await reply(inter, f"✅ Выдано {участник.mention}: **{fmt(сумма)}**", key=None, nav=False)
-
-
-@admin.command(name="забрать", description="Забрать монеты из кошелька")
-@staff_only
-async def a_take(inter: discord.Interaction, участник: discord.Member, сумма: app_commands.Range[int, 1, 1_000_000_000]):
-    if not await bot.adjust_staff_balance(inter.guild_id, участник.id, -сумма):
-        return await reply(inter, "В кошельке участника недостаточно монет.", key=None, nav=False)
-    await reply(inter, f"✅ Забрано у {участник.mention}: **{fmt(сумма)}**", key=None, nav=False)
-
-
+# ═════════ Сброс прогресса участника ═════════
 RESET_SCOPE = ("Будут сброшены кошелёк, опыт, путь, достижения, личные кольца, "
                "прогресс поручений и сезонного топа, выбранные значки и текущий брак. "
                "Роли, история монет и заработанные памятные медали сохранятся.")
@@ -47,68 +22,6 @@ async def reset_profile(guild, member_id):
             await retire_marriage(db, guild.id, mar)
     if mar:
         await finish_dissolve(guild, mar)
-
-
-@admin.command(name="сбросить", description="Сбросить прогресс участника")
-@staff_only
-@app_commands.describe(подтвердить="Сбросить прогресс, личные кольца и текущий брак")
-async def a_reset(inter: discord.Interaction, участник: discord.Member, подтвердить: bool = False):
-    if not подтвердить:
-        return await reply(inter, RESET_SCOPE, key=None, nav=False, ephemeral=True)
-    await reset_profile(inter.guild, участник.id)
-    log(inter, участник, "прогресс сброшен")
-    await reply(inter, f"♻️ Прогресс {участник.mention} сброшен", key=None, nav=False)
-
-
-@admin.command(name="роль_удалить", description="Удалить роль, созданную игроком")
-@staff_only
-@app_commands.describe(роль="Какую роль удалить")
-async def a_del_role(inter: discord.Interaction, роль: discord.Role):
-    cur = await bot.db.execute("SELECT id FROM custom_roles WHERE guild_id=? AND role_id=?",
-                               (inter.guild_id, роль.id))
-    row = await cur.fetchone()
-    if not row:
-        return await reply(inter, "Это не роль игрока", key=None, nav=False)
-    if not await delete_role(inter.guild, row[0]):
-        return await reply(inter, "Discord не подтвердил удаление роли. Проверь права бота.", key=None, nav=False)
-    await reply(inter, f"🗑️ Роль **{роль.name}** удалена", key=None, nav=False)
-
-
-@admin.command(name="панель", description="Поставить в этот канал постоянное меню с кнопками")
-@staff_only
-async def a_panel(inter: discord.Interaction):
-    try:
-        sent = False
-        if V2:
-            try:
-                view, files = build_page(**menu_page())
-                await inter.channel.send(view=view, files=files)
-                sent = True
-            except discord.Forbidden:
-                raise
-            except Exception as ex:
-                print("Панель в новом виде не отправлена:", repr(ex))
-        if not sent:
-            kw = build_classic(**menu_page())
-            await inter.channel.send(embed=kw["embed"], files=kw["attachments"], view=kw["view"])
-    except discord.HTTPException:
-        return await reply(inter, "Не могу написать в этот канал — у бота нет прав", key=None, nav=False)
-    await reply(inter, "✅ Панель поставлена. Закрепи сообщение, чтобы оно не уезжало.", key=None, nav=False)
-
-
-@admin.command(name="перенести_летопись", description="Перенести записи в Журнал и удалить старую Летопись")
-@staff_only
-@app_commands.describe(подтвердить="Подтвердить удаление Летописи после копирования записей")
-async def a_move_chronicle(inter: discord.Interaction, подтвердить: bool):
-    if not подтвердить:
-        return await inter.followup.send("Для переноса укажи «Да».", ephemeral=True)
-    result = await move_old_chronicle(inter.guild)
-    await inter.followup.send(result, ephemeral=True)
-
-
-from .release import register as _register_release  # noqa: E402
-_register_release(admin)
-bot.tree.add_command(admin)
 
 
 @bot.tree.error
@@ -277,14 +190,25 @@ class StaffSection(discord.ui.Select):
                                  default=section == "profile"),
             discord.SelectOption(label="Модерация", value="moderation", emoji=em("adm_scales", "🛡️"),
                                  default=section == "moderation"),
+            discord.SelectOption(label="Двор", value="court", emoji=em("court_event", "🏰"),
+                                 description="Вести, панель меню, роли игроков, летопись, релиз",
+                                 default=section == "court"),
         ])
 
     async def callback(self, inter: discord.Interaction):
-        if self.values[0] == "moderation":
-            from .moderation import ModerationView
-            await ModerationView(self.owner_id, self.member).show(inter)
-        else:
-            await StaffView(self.owner_id, self.member).show(inter)
+        await open_section(inter, self.owner_id, self.member, self.values[0])
+
+
+async def open_section(inter: discord.Interaction, owner_id: int, member, section: str):
+    """Раздел Канцелярии: profile — профиль участника, moderation — модерация, court — двор."""
+    if section == "moderation":
+        from .moderation import ModerationView
+        await ModerationView(owner_id, member).show(inter)
+    elif section == "court":
+        from .staff_court import CourtView
+        await CourtView(owner_id, member).show(inter)
+    else:
+        await StaffView(owner_id, member).show(inter)
 
 
 class StaffView(discord.ui.View):
@@ -465,21 +389,33 @@ async def staff_page(guild_id, member, guild, note=""):
         check = ("🔎 Проверка прав: всё в порядке ✅" if not probs else
                  "🔎 **Проверка прав — есть проблемы:**\n• " + "\n• ".join(probs))
         e = discord.Embed(title="Канцелярия двора",
-                          description="Выбери участника или раздел Канцелярии.\n\n" + check,
+                          description=("Выбери участника ниже или раздел Канцелярии в списке.\n\n"
+                                       "👤 **Профиль участника** — монеты, баланс, уровень, опыт, путь, "
+                                       "кольца, таймеры, обнуление\n"
+                                       "🛡️ **Модерация** — предупреждение, мут, кик, бан, история\n"
+                                       "🏰 **Двор** — вести, панель меню, роли игроков, летопись, релиз\n\n"
+                                       + check),
                           color=discord.Color.from_rgb(150, 30, 40))
         if f:
             e.set_image(url="attachment://staff.jpg")
     return e, f
 
 
-@bot.tree.command(name="админ", description="Канцелярия: профиль участника и модерация")
+@bot.tree.command(name="админ", description="Канцелярия: участники, модерация, вести, релиз (только стража)")
 @app_commands.guild_only()
-@app_commands.describe(участник="Кого открыть сразу (можно выбрать потом в меню)")
-async def staff_panel(inter: discord.Interaction, участник: discord.Member | None = None):
+@app_commands.describe(участник="Кого открыть сразу (можно выбрать потом в меню)",
+                       раздел="Какой раздел открыть сразу (по умолчанию — профиль участника)")
+@app_commands.choices(раздел=[app_commands.Choice(name="Профиль участника", value="profile"),
+                              app_commands.Choice(name="Модерация", value="moderation"),
+                              app_commands.Choice(name="Двор: вести, меню, роли, релиз", value="court")])
+async def staff_panel(inter: discord.Interaction, участник: discord.Member | None = None,
+                      раздел: str = "profile"):
     if not is_staff(inter.user):
         return await inter.followup.send("🥀 Панель только для администрации", ephemeral=True)
     if участник and участник.bot:
         участник = None
+    if раздел != "profile":
+        return await open_section(inter, inter.user.id, участник, раздел)
     e, f = await staff_page(inter.guild_id, участник, inter.guild)
     view = StaffLayout(e, f, StaffView(inter.user.id, участник))
     kw = {"file": f} if f else {}

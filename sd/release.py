@@ -1,14 +1,14 @@
 """Релиз: полный вайп базы игроков, чистый канал команд с памяткой и посты в «Вести двора».
 
-/эко релиз            — показать, что будет сделано (ничего не трогает)
-/эко релиз ВАЙП       — сделать: резервная копия → вайп → очистка канала команд → памятка
+/админ → Двор → «Релиз · вайп» — предпросмотр, затем подтверждение словом ВАЙП:
+    резервная копия → вайп → очистка канала команд → памятка → вести
 
 Вести двора: каждый файл news/*.md публикуется ботом один раз (вебхук «Вестник двора»).
 Формат файла:
     title: Заголовок
     banner: winter_art/defeat3.jpg     ← необязательно: путь в репозитории или имя баннера (menu, welcome …)
     ping: everyone                     ← необязательно: отметить всех
-    after: release                     ← необязательно: ждать /эко релиз ВАЙП
+    after: release                     ← необязательно: ждать релиза (/админ → Двор → Релиз)
     links: Зал команд=1574168108434718780; Устав=https://…   ← кнопки-ссылки (id канала или адрес)
     ---
     Текст поста (markdown Discord). Строка === делит пост на отдельные блоки.
@@ -20,11 +20,10 @@ import zlib
 from pathlib import Path
 
 import discord
-from discord import app_commands
 
 from . import levels
 from .backups import save_backup
-from .core import BOT_CHANNEL_ID, DB_PATH, E, ICON_MAP, bot, bot_channel, icon_emoji, iconize, reply
+from .core import BOT_CHANNEL_ID, DB_PATH, E, ICON_MAP, bot, bot_channel, icon_emoji, iconize
 
 ROOT = Path(__file__).resolve().parents[1]
 NEWS_DIR = ROOT / "news"
@@ -397,7 +396,7 @@ async def _release_startup():
                 print("Памятка канала команд не опубликована:", repr(ex))
 
 
-# ═════════ /эко релиз ═════════
+# ═════════ Релиз (кнопка в /админ → Двор) ═════════
 async def _finish_release(inter: discord.Interaction, guild: discord.Guild, summary: str):
     """Долгая часть вне общей очереди команд: очистка канала, памятка, канал вестей."""
     from .chronicle import jlog
@@ -428,56 +427,3 @@ async def _finish_release(inter: discord.Interaction, guild: discord.Guild, summ
         await inter.followup.send(report, ephemeral=True)
     except discord.HTTPException:
         pass   # прошло больше 15 минут — отчёт есть в журнале стражи
-
-
-@app_commands.command(name="релиз", description="Полный вайп базы игроков и чистый канал команд")
-@app_commands.check(lambda inter: _is_admin(inter.user))
-@app_commands.describe(подтвердить="Напиши ВАЙП, чтобы выполнить. Без этого — только предпросмотр",
-                       роли_и_румы="Удалить роли игроков и лав-румы и снять роль пары (по умолчанию — да)")
-async def a_release(inter: discord.Interaction, подтвердить: str = "", роли_и_румы: bool = True):
-    players, couples, roles = await _preview(inter.guild_id)
-    if подтвердить.strip().upper() != "ВАЙП":
-        extra = (f"\n• удалить **{roles}** ролей игроков и лав-румы, снять роль пары"
-                 if роли_и_румы else "\n• роли игроков и лав-румы останутся в Discord")
-        return await reply(inter, (
-            "**Предпросмотр релиза** — пока ничего не сделано.\n"
-            f"• сохранить резервную копию базы\n"
-            f"• стереть прогресс всех **{players}** игроков: монеты, опыт, пути, достижения, кольца, "
-            f"**{couples}** браков, поручения, сезоны, историю монет, ивент Бала{extra}\n"
-            f"• очистить <#{BOT_CHANNEL_ID}> полностью и поставить туда памятку\n"
-            "• опубликовать в вестях анонс открытия двора (с отметкой всех)\n"
-            "-# Устав, гербы, журнал модерации и настройки каналов не трогаются.\n"
-            "Чтобы выполнить: `/эко релиз подтвердить: ВАЙП`"), key=None, nav=False, ephemeral=True)
-    summary = await wipe(inter.guild, роли_и_румы)
-    await reply(inter, f"✅ {summary}\nЧищу канал команд и ставлю памятку — отчёт придёт сюда и в журнал.",
-                key=None, nav=False, ephemeral=True)
-    asyncio.get_running_loop().create_task(_finish_release(inter, inter.guild, summary))
-
-
-def _is_admin(member) -> bool:
-    """Вайп — только право «Администратор» (у владельца сервера оно есть всегда), не вся стража."""
-    return bool(getattr(getattr(member, "guild_permissions", None), "administrator", False))
-
-
-def _is_staff(member) -> bool:
-    from .admin import is_staff
-    return is_staff(member)
-
-
-@app_commands.command(name="вести", description="Опубликовать новые и переоформить изменённые посты вестей")
-@app_commands.check(lambda inter: _is_staff(inter.user))
-async def a_news(inter: discord.Interaction):
-    report: list[str] = []
-    try:
-        sent = await publish_news(inter.guild, report)
-    except Exception as ex:
-        report.append(f"ошибка: {ex!r}")
-        sent = 0
-    lines = "\n".join(f"• {line}" for line in report) or "• всё уже актуально — нечего публиковать и править"
-    await reply(inter, f"📯 **Вести двора** · новых постов: **{sent}**\n{lines}",
-                key=None, nav=False, ephemeral=True)
-
-
-def register(group: app_commands.Group):
-    group.add_command(a_release)
-    group.add_command(a_news)

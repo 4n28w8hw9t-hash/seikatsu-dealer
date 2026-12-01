@@ -87,7 +87,7 @@ async def after_action(inter: discord.Interaction):
             print("Ошибка после действия:", repr(ex))
 
 
-STAFF_COMMANDS = {"админ", "эко"}   # ответы скрыты от игроков и работают в любом канале
+STAFF_COMMANDS = {"админ"}   # ответы скрыты от игроков и работают в любом канале
 PRIVATE_COMMANDS = {"история"}
 
 
@@ -846,7 +846,7 @@ async def on_guild_join(guild: discord.Guild):
         ),
         color=discord.Color.from_rgb(209, 53, 57),
     )
-    e.set_footer(text="Админам: /эко — управление монетами")
+    e.set_footer(text="Страже: /админ — Канцелярия двора")
     bpath = getattr(bot, "banners", {}).get("welcome", BANNER_PATH)
     if os.path.exists(bpath):
         file = discord.File(bpath, filename="banner.png")
