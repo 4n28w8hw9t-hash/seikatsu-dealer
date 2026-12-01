@@ -331,8 +331,10 @@ async def publish_news(guild: discord.Guild, report: list[str] | None = None) ->
             released = await cur.fetchone() is not None
         new = [(path, *parse_post(path)) for path in pending_posts(set(posted))]
         new = [post for post in new if released or post[1].get("after", "").lower() != "release"]
+        # «0:…» — прошлая версия не нашла пост: ищем снова; «-1:…» — пост удалён, не трогаем
         changed = [path for path in pending_posts(set()) if path.stem in posted
-                   and posted[path.stem].partition(":")[2] != post_hash(path)]
+                   and (posted[path.stem].partition(":")[2] != post_hash(path)
+                        or posted[path.stem].startswith("0:"))]
         if not new and not changed:
             return 0
         hook = await _court_hook(ch, "Вестник двора", "welcome")
@@ -347,6 +349,8 @@ async def publish_news(guild: discord.Guild, report: list[str] | None = None) ->
             stored, sep, _ = posted[path.stem].partition(":")   # старый формат — просто «1», без id
             try:
                 message_id = int(stored or 0) if sep else 0
+                if message_id < 0:   # пост удалён вручную — не трогаем
+                    continue
                 if not message_id:
                     message_id = await _find_post(ch, hook, meta["title"])
                 if not message_id:
@@ -357,7 +361,7 @@ async def publish_news(guild: discord.Guild, report: list[str] | None = None) ->
                                         allowed_mentions=discord.AllowedMentions.none())
             except discord.NotFound:
                 note(f"«{meta['title']}»: пост удалён — правка пропущена")
-                await mark(path, 0)
+                await mark(path, -1)
                 continue
             except discord.Forbidden as ex:
                 note(f"«{meta['title']}»: нет прав (нужно «Читать историю сообщений» в канале вестей): {ex.text}")
