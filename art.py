@@ -1073,7 +1073,7 @@ def court_event_card(banner_path, month, total, goal, personal, personal_goal):
         draw.rounded_rectangle((x, y, right, y + 116), radius=12, fill=P_TILE,
                                outline=P_GOLD if points >= target else P_GOLD_D, width=2)
         _t(draw, (x + 22, y + 13), label, label_font, P_CREAM)
-        value = f"{points} / {target}"
+        value = f"{min(points, target)} / {target}"   # сверх цели не показываем: «4 / 3» выглядит ошибкой
         _t(draw, (right - 22 - _tl(draw, value, value_font), y + 11), value, value_font, P_GOLD)
 
         left, right = x + 22, right - 22

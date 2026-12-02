@@ -80,7 +80,8 @@ async def show(inter, notice="", *, show_help=False):
         else:
             await reply(inter, embed=embed("", status), image=("court-event.jpg", image), rows=rows)
             return
-    progress = f"Весь двор **{total}/{GOAL}** · Твой вклад **{personal}/{PERSONAL_GOAL}**"
+    progress = (f"Весь двор **{min(total, GOAL)}/{GOAL}** · "
+                f"Твой вклад **{min(personal, PERSONAL_GOAL)}/{PERSONAL_GOAL}**")
     await send_card(inter, embed("Событие двора", f"**{month}**\n{progress}\n{status}"),
                     "court_event", rows=rows)
 
