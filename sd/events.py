@@ -21,20 +21,22 @@ def event_window(now=None):
 
 
 async def record_contribution(db, guild_id, user_id, now=None):
+    """+1 к вкладу; от одного игрока засчитывается не больше PERSONAL_GOAL за месяц."""
     month, _, active = event_window(now)
     if active:
         await db.execute(
             "INSERT INTO court_events(guild_id,month,user_id,points) VALUES(?,?,?,1) "
-            "ON CONFLICT(guild_id,month,user_id) DO UPDATE SET points=points+1",
-            (guild_id, month, user_id),
+            "ON CONFLICT(guild_id,month,user_id) DO UPDATE SET points=MIN(points+1,?)",
+            (guild_id, month, user_id, PERSONAL_GOAL),
         )
 
 
 async def event_progress(db, guild_id, month, user_id):
     async with db.execute(
-        "SELECT COALESCE(SUM(points),0), COALESCE(MAX(CASE WHEN user_id=? THEN points END),0), "
+        # MIN — на случай вклада, набранного до ограничения: сверх личной цели не считается
+        "SELECT COALESCE(SUM(MIN(points,?)),0), COALESCE(MAX(CASE WHEN user_id=? THEN MIN(points,?) END),0), "
         "COALESCE(MAX(CASE WHEN user_id=? THEN claimed END),0) FROM court_events WHERE guild_id=? AND month=?",
-        (user_id, user_id, guild_id, month),
+        (PERSONAL_GOAL, user_id, PERSONAL_GOAL, user_id, guild_id, month),
     ) as cur:
         return await cur.fetchone()
 

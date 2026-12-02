@@ -283,17 +283,24 @@ class ProgressionTests(IsolatedAsyncioTestCase):
         active = datetime(2026, 12, 7, 23, 59, tzinfo=quests.COURT_TZ).timestamp()
         closed = datetime(2026, 12, 8, 0, 0, tzinfo=quests.COURT_TZ).timestamp()
         async with core.bot.transaction() as db:
-            for _ in range(events.PERSONAL_GOAL):
+            for _ in range(events.PERSONAL_GOAL + 2):   # лишний вклад не засчитывается
                 await events.record_contribution(db, 7, 1, active)
             await events.record_contribution(db, 7, 1, closed)
-            await db.execute("INSERT INTO court_events VALUES(7,'2026-12',2,?,0)",
-                             (events.GOAL-events.PERSONAL_GOAL,))
+            async with db.execute("SELECT points FROM court_events WHERE guild_id=7 AND user_id=1") as cur:
+                self.assertEqual((await cur.fetchone())[0], events.PERSONAL_GOAL)
+            await db.execute("INSERT INTO court_events VALUES(7,'2026-12',2,99,0)")   # старый лишний вклад
+            self.assertEqual((await events.event_progress(db, 7, "2026-12", 2))[:2],
+                             (2 * events.PERSONAL_GOAL, events.PERSONAL_GOAL))
+            await db.execute("DELETE FROM court_events WHERE user_id=2")
+            helpers = -(-(events.GOAL - events.PERSONAL_GOAL) // events.PERSONAL_GOAL)
+            for uid in range(10, 10 + helpers):
+                await db.execute("INSERT INTO court_events VALUES(7,'2026-12',?,?,0)", (uid, events.PERSONAL_GOAL))
         with patch.object(events, "event_window", return_value=("2026-12", int(closed), False)), patch.object(
             events, "show", AsyncMock()
         ):
             await asyncio.gather(events.claim(self.inter), events.claim(self.inter))
         self.assertEqual(await events.event_progress(core.bot.db, 7, "2026-12", 1),
-                         (events.GOAL, events.PERSONAL_GOAL, 1))
+                         ((helpers + 1) * events.PERSONAL_GOAL, events.PERSONAL_GOAL, 1))
         self.assertIn("court:event", await showcase.earned(7, 1))
 
     async def test_first_day_badge_requires_all_steps(self):
