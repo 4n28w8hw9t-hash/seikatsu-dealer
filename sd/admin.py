@@ -429,12 +429,15 @@ WRONG_DIVIDER = 1365250956710772756   # по ошибке считалась р�
 
 
 def _sections(guild: discord.Guild) -> dict[int, set[int]]:
-    """Разделитель → айди ролей под ним (до следующего разделителя ниже)."""
+    """Разделитель → айди ролей под ним (до следующего разделителя или роли members ниже).
+    Роли под members в разделы не входят — иначе последний разделитель получали бы все."""
     divs = sorted([r for r in (guild.get_role(i) for i in DIVIDERS) if r],
                   key=lambda r: r.position, reverse=True)
+    member_role = guild.get_role(MEMBER_ROLE)
+    bounds = [r.position for r in divs] + ([member_role.position] if member_role else [])
     out = {}
-    for i, d in enumerate(divs):
-        low = divs[i + 1].position if i + 1 < len(divs) else 0
+    for d in divs:
+        low = max((p for p in bounds if p < d.position), default=0)
         out[d.id] = {r.id for r in guild.roles
                      if low < r.position < d.position and not r.is_default()
                      and r.id != MEMBER_ROLE and not r.is_bot_managed() and not r.is_integration()}

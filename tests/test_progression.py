@@ -411,6 +411,20 @@ class ProgressionTests(IsolatedAsyncioTestCase):
         inter.user = boss
         self.assertTrue(await release_view.interaction_check(inter))
 
+    async def test_roles_divider_stops_at_members(self):
+        from sd import admin
+        staff_div, roles_div = admin.DIVIDERS
+
+        def role(rid, pos):
+            return SimpleNamespace(id=rid, position=pos, is_default=lambda: pos == 0,
+                                   is_bot_managed=lambda: False, is_integration=lambda: False)
+        server = [role(1, 9), role(staff_div, 8), role(2, 7), role(roles_div, 6), role(3, 5),
+                  role(admin.MEMBER_ROLE, 4), role(4, 3), role(5, 2), role(6, 0)]
+        guild = SimpleNamespace(roles=server, get_role=lambda rid: next((r for r in server if r.id == rid), None))
+        sections = admin._sections(guild)
+        self.assertEqual(sections[staff_div], {2})
+        self.assertEqual(sections[roles_div], {3})   # роли под members (гербы и т.п.) — не в разделе
+
     async def test_backup_contains_live_wallet(self):
         await core.bot.adjust_staff_balance(7, 1, 25)
         await save_backup(self.path)
