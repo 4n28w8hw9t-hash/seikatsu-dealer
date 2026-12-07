@@ -6,7 +6,7 @@ import time
 import discord
 from discord.ext import tasks
 
-from .core import MSG_COOLDOWN, bot, bot_channel, iconize
+from .core import BOT_CHANNEL_ID, MSG_COOLDOWN, bot, bot_channel, iconize
 
 XP_MSG = (15, 25)      # опыт за сообщение (не чаще раза в минуту)
 XP_VOICE = 10          # опыт за минуту в голосовом канале (если в канале хотя бы двое)
@@ -145,6 +145,8 @@ async def add_xp(guild_id: int, user_id: int, amount: int, *, voice_at=None, msg
 async def on_message(message: discord.Message):
     if message.author.bot or not message.guild:
         return
+    if BOT_CHANNEL_ID in (message.channel.id, getattr(message.channel, "parent_id", None)):
+        return   # канал команд (и его ветки): опыт и счётчик сообщений не идут — так обещает памятка
     key = (message.guild.id, message.author.id)
     # счётчик сообщений копится в памяти и пишется вместе с опытом (или раз в минуту в tick)
     msg_pending[key] = msg_pending.get(key, 0) + 1

@@ -66,6 +66,15 @@ MENU_ROWS = [
 # окно с вводом: (заголовок, подпись поля, подсказка)
 MENU_MODALS = {"coin": ("Монетка", "Ставка", "например 100"),
                "duel": ("Открытая дуэль", "Ставка с каждого", "например 100")}
+# что можно написать в окне монетки (ё → е; латинские o/p похожи на русские о/р)
+COIN_SIDES = {"орел": "орёл", "о": "орёл", "o": "орёл", "heads": "орёл",
+              "решка": "решка", "р": "решка", "p": "решка", "tails": "решка"}
+
+
+def coin_side(text: str) -> str | None:
+    """Сторона монетки из окна ввода; None — непонятно, что выбрано."""
+    return COIN_SIDES.get(text.strip().strip(".!").lower().replace("ё", "е"))
+
 
 # выпадающий список «Все разделы»: (ключ, подпись, пояснение)
 SECTIONS = [
@@ -238,7 +247,9 @@ async def menu_action(key: str, inter: discord.Interaction, n: int = 0, side: st
     elif key == "coin":
         if n < 10:
             return await reply(inter, "Минимальная ставка — 10", rows=[["coin"]])
-        s = "решка" if side.strip().lower().startswith("р") else "орёл"
+        s = coin_side(side)
+        if s is None:
+            return await reply(inter, "Напиши «орёл» или «решка»", rows=[["coin"]])
         await coinflip.callback(inter, n, app_commands.Choice(name=s, value=s))
     elif key == "duel":
         if n < 10:

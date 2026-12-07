@@ -72,14 +72,21 @@ class ProgressionTests(IsolatedAsyncioTestCase):
             await db.execute("INSERT INTO marriages(guild_id,a,b,since,ring,xp) VALUES(7,1,2,1,'silver',0)")
             await db.execute("INSERT INTO meta(key,value) VALUES('rules_v3_1','42')")
             await db.execute("INSERT INTO winter26_rings(g,u) VALUES(7,1)")
+            await db.execute("INSERT INTO marriages(guild_id,a,b,since,ring,xp) VALUES(8,1,2,1,'silver',0)")
+            await db.execute("INSERT INTO winter26_rings(g,u) VALUES(8,1)")
+        await core.bot.adjust_staff_balance(8, 1, 300)   # другой сервер — вайп его не трогает
+        self.assertEqual(await release._preview(7), (1, 1, 0))
         guild = SimpleNamespace(id=7)
         with patch.object(release, "save_backup", AsyncMock()) as backup:
             text = await release.wipe(guild, discord_too=False)
         backup.assert_awaited_once()
         self.assertIn("игроков **1**", text)
-        for table in ("users", "marriages", "winter26_rings", "coin_history"):
-            async with core.bot.db.execute(f"SELECT COUNT(*) FROM {table}") as cur:
-                self.assertEqual((await cur.fetchone())[0], 0, table)
+        self.assertIn("браков **1**", text)
+        for table, column in (("users", "guild_id"), ("marriages", "guild_id"),
+                              ("winter26_rings", "g"), ("coin_history", "guild_id")):
+            async with core.bot.db.execute(f"SELECT {column}, COUNT(*) FROM {table} GROUP BY {column}") as cur:
+                self.assertEqual(dict(await cur.fetchall()), {8: 1}, table)
+        self.assertEqual((await core.bot.get_user(8, 1))["balance"], core.START_BALANCE + 300)
         async with core.bot.db.execute("SELECT value FROM meta WHERE key='rules_v3_1'") as cur:
             self.assertEqual((await cur.fetchone())[0], "42")
         self.assertEqual((await core.bot.get_user(7, 1))["balance"], core.START_BALANCE)
@@ -424,6 +431,30 @@ class ProgressionTests(IsolatedAsyncioTestCase):
         sections = admin._sections(guild)
         self.assertEqual(sections[staff_div], {2})
         self.assertEqual(sections[roles_div], {3})   # роли под members (гербы и т.п.) — не в разделе
+
+    async def test_review_fixes(self):
+        from sd import games
+        # монетка в меню: понятные варианты, остальное — не орёл по умолчанию
+        for text, side in (("Орёл", "орёл"), ("орел", "орёл"), (" о ", "орёл"), ("heads", "орёл"),
+                           ("Решка!", "решка"), ("р", "решка"), ("tails", "решка"), ("ребро", None)):
+            self.assertEqual(menu.coin_side(text), side, text)
+        # канал команд: опыт и счётчик сообщений не идут
+        author = SimpleNamespace(id=5, bot=False)
+        for channel in (SimpleNamespace(id=core.BOT_CHANNEL_ID),
+                        SimpleNamespace(id=99, parent_id=core.BOT_CHANNEL_ID)):
+            message = SimpleNamespace(author=author, guild=SimpleNamespace(id=7), channel=channel)
+            with patch.object(levels, "add_xp", AsyncMock()) as add_xp:
+                await levels.on_message(message)
+            add_xp.assert_not_awaited()
+            self.assertNotIn((7, 5), levels.msg_pending)
+        # отказ от уже решённой дуэли — ответ, а не «ошибка взаимодействия»
+        view = games.DuelView(SimpleNamespace(id=1), SimpleNamespace(id=2), 10)
+        view.done = True
+        inter = SimpleNamespace(user=SimpleNamespace(id=2),
+                                response=SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock()))
+        await view.decline.callback(inter)
+        inter.response.send_message.assert_awaited_once_with("Дуэль уже решена", ephemeral=True)
+        inter.response.edit_message.assert_not_awaited()
 
     async def test_backup_contains_live_wallet(self):
         await core.bot.adjust_staff_balance(7, 1, 25)

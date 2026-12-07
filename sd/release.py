@@ -40,15 +40,23 @@ _news_lock = asyncio.Lock()
 
 
 # ═════════ вайп ═════════
-async def wipe_tables(db) -> dict[str, int]:
-    """Удаляет все строки из таблиц игроков. Возвращает {таблица: сколько строк было}."""
+GUILD_COLUMNS = ("guild_id", "g")   # колонка сервера: guild_id в основных таблицах, g — в зимних
+
+
+async def wipe_tables(db, guild_id: int) -> dict[str, int]:
+    """Удаляет строки игроков этого сервера из всех таблиц, кроме служебных.
+    Таблица без колонки сервера очищается целиком. Возвращает {таблица: сколько строк удалено}."""
     async with db.execute("SELECT name FROM sqlite_master WHERE type='table'") as cur:
         tables = [name for (name,) in await cur.fetchall() if name not in KEEP_TABLES]
     counts = {}
     for name in tables:
-        async with db.execute(f'SELECT COUNT(*) FROM "{name}"') as cur:
+        async with db.execute(f'PRAGMA table_info("{name}")') as cur:
+            columns = {row[1] for row in await cur.fetchall()}
+        column = next((c for c in GUILD_COLUMNS if c in columns), None)
+        where, args = (f' WHERE "{column}"=?', (guild_id,)) if column else ("", ())
+        async with db.execute(f'SELECT COUNT(*) FROM "{name}"{where}', args) as cur:
             counts[name] = (await cur.fetchone())[0]
-        await db.execute(f'DELETE FROM "{name}"')
+        await db.execute(f'DELETE FROM "{name}"{where}', args)
     return counts
 
 
@@ -98,9 +106,10 @@ async def wipe(guild: discord.Guild, discord_too: bool = True) -> str:
     if discord_too:
         rooms, roles = await _discord_cleanup(guild)
     async with bot.transaction() as db:
-        counts = await wipe_tables(db)
-    levels.msg_pending.clear()
-    bot.msg_cd.clear()
+        counts = await wipe_tables(db, guild.id)
+    for cache in (levels.msg_pending, bot.msg_cd):   # ключи (сервер, игрок) — только этот сервер
+        for key in [key for key in cache if key[0] == guild.id]:
+            del cache[key]
     from .marriage import room_empty_since
     room_empty_since.clear()
     players = counts.get("users", 0)

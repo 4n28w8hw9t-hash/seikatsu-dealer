@@ -109,7 +109,7 @@ class DuelView(discord.ui.View):
     @discord.ui.button(label="Отказаться", style=discord.ButtonStyle.danger)
     async def decline(self, inter: discord.Interaction, button: discord.ui.Button):
         if getattr(self, "done", False):
-            return
+            return await self._deny(inter, "Дуэль уже решена")
         uid = inter.user.id
         if uid == self.a.id:
             text = f"{self.a.mention} {gendered(self.a, 'отменил', 'отменила')} вызов."

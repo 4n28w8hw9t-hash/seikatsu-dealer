@@ -11,6 +11,7 @@ from .admin import StaffSection, edit_staff_page, em, is_staff
 from .core import ECON_LOCK, bot
 
 CRIMSON = discord.Color.from_rgb(150, 30, 40)
+_background: set[asyncio.Task] = set()   # ссылки на фоновые задачи, чтобы их не собрал сборщик мусора
 
 
 def is_admin(member) -> bool:
@@ -236,9 +237,19 @@ class WipeModal(discord.ui.Modal):
             return await inter.response.send_message("Слово не совпало — вайп отменён.", ephemeral=True)
         await inter.response.defer()
         from .release import _finish_release, wipe
-        async with ECON_LOCK:
-            summary = await wipe(inter.guild, self.discord_too)
+        try:
+            async with ECON_LOCK:
+                summary = await wipe(inter.guild, self.discord_too)
+        except Exception as ex:
+            print("Вайп не выполнен:", repr(ex))
+            _jlog(inter, f"релиз: вайп НЕ выполнен — {ex!r}")
+            note = f"⚠️ Вайп не выполнен, база игроков не тронута: {ex!r}"
+            if self.discord_too:
+                note += "\nРоли игроков и лав-румы могли удалиться частично — проверь сервер."
+            return await self.panel.show(inter, note)
         _jlog(inter, "релиз: вайп выполнен" + (" (с ролями и румами)" if self.discord_too else ""))
         await self.panel.show(inter, f"✅ {summary}\nЧищу канал команд и ставлю памятку — "
                                      "отчёт придёт отдельным сообщением и в журнал.")
-        asyncio.get_running_loop().create_task(_finish_release(inter, inter.guild, summary))
+        task = asyncio.create_task(_finish_release(inter, inter.guild, summary))
+        _background.add(task)
+        task.add_done_callback(_background.discard)

@@ -283,7 +283,10 @@ class StaffView(discord.ui.View):
     async def pick(self, inter: discord.Interaction, select: discord.ui.UserSelect):
         m = select.values[0]
         if not isinstance(m, discord.Member):
-            m = inter.guild.get_member(m.id) or await inter.guild.fetch_member(m.id)
+            try:
+                m = inter.guild.get_member(m.id) or await inter.guild.fetch_member(m.id)
+            except discord.NotFound:
+                return await inter.response.send_message("Этого участника уже нет на сервере", ephemeral=True)
         if m.bot:
             return await inter.response.send_message("Это бот", ephemeral=True)
         self.member = m

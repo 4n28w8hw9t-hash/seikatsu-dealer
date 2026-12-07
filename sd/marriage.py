@@ -697,8 +697,8 @@ async def clean_pending_rooms():
 
 async def clean_rooms():
     """Закрывает лав-руму после двух полных минут без участников."""
-    cur = await bot.db.execute("SELECT guild_id,a,room_id FROM marriages WHERE room_id IS NOT NULL")
-    rooms = await cur.fetchall()
+    async with bot.db.execute("SELECT guild_id,a,room_id FROM marriages WHERE room_id IS NOT NULL") as cur:
+        rooms = await cur.fetchall()
     tracked = {room_id for _, _, room_id in rooms}
     for room_id in room_empty_since.keys() - tracked:
         room_empty_since.pop(room_id, None)
@@ -733,10 +733,12 @@ async def clean_rooms():
             except discord.HTTPException:
                 continue
         room_empty_since.pop(room_id, None)
-        await bot.db.execute(
-            "UPDATE marriages SET room_id=NULL, room_created=NULL WHERE guild_id=? AND a=? AND room_id=?",
-            (gid, a, room_id))
-    await bot.db.commit()
+        # своя короткая транзакция на каждую руму: база не держится заблокированной,
+        # пока бот ждёт ответа Discord по следующим румам
+        async with bot.transaction() as db:
+            await db.execute(
+                "UPDATE marriages SET room_id=NULL, room_created=NULL WHERE guild_id=? AND a=? AND room_id=?",
+                (gid, a, room_id))
 
 
 # ═════════ Развод ═════════
