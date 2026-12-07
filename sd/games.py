@@ -10,7 +10,28 @@ from .levels import gendered
 
 
 # ═════════ Монетка ═════════
-@bot.tree.command(name="монетка", description="Орёл или решка: угадал — x2, нет — ставка сгорает")
+# «удача дня»: первые LUCKY_FLIPS бросков за сутки (по Москве) со ставкой до LUCKY_MAX_BET
+# выигрывают с шансом LUCKY_CHANCE; остальные — честные 50/50. Плюс в среднем —
+# не больше LUCKY_FLIPS × LUCKY_MAX_BET × (2 × LUCKY_CHANCE − 1) = 50 монет в день, фармить нечего.
+LUCKY_FLIPS = 5
+LUCKY_MAX_BET = 100
+LUCKY_CHANCE = 0.55
+
+
+async def lucky_flips_today(guild_id: int, user_id: int) -> int:
+    """Сколько бросков со ставкой до LUCKY_MAX_BET игрок сделал сегодня
+    (по истории монет — счёт переживает перезапуск бота)."""
+    from datetime import datetime
+    from .quests import COURT_TZ
+    start = datetime.now(COURT_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    async with bot.db.execute(
+            "SELECT COUNT(*) FROM coin_history WHERE guild_id=? AND user_id=? AND kind='flip' "
+            "AND created>=? AND ABS(amount)<=?",
+            (guild_id, user_id, int(start.timestamp()), LUCKY_MAX_BET)) as cur:
+        return (await cur.fetchone())[0]
+
+
+@bot.tree.command(name="монетка", description="Орёл или решка: угадал — x2; первые 5 бросков в день до 100 — шанс 55%")
 @app_commands.describe(ставка="Сколько ставишь", выбор="Орёл или решка")
 @app_commands.choices(выбор=[app_commands.Choice(name="Орёл", value="орёл"),
                              app_commands.Choice(name="Решка", value="решка")])
@@ -20,8 +41,20 @@ async def coinflip(inter: discord.Interaction, ставка: app_commands.Range[
     u = await bot.get_user(g, uid)
     if u["balance"] < ставка:
         return await reply(inter, "Недостаточно монет для ставки", rows=[["balance", "daily"]])
-    result = random.choice(["орёл", "решка"])
-    if result == выбор.value:
+    done = await lucky_flips_today(g, uid)
+    lucky = ставка <= LUCKY_MAX_BET and done < LUCKY_FLIPS
+    won = random.random() < (LUCKY_CHANCE if lucky else 0.5)
+    other = "решка" if выбор.value == "орёл" else "орёл"
+    result = выбор.value if won else other
+    if lucky:
+        left_lucky = LUCKY_FLIPS - done - 1
+        luck = (f"🍀 Удача дня: осталось бросков {left_lucky}" if left_lucky
+                else "🍀 Удача дня на сегодня закончилась")
+    elif done < LUCKY_FLIPS:
+        luck = f"🍀 Удача дня — только при ставке до {LUCKY_MAX_BET}"
+    else:
+        luck = ""
+    if won:
         await bot.add(g, uid, ставка, reason="flip")
         await bot.add(g, uid, 1, "flip_wins")
         text = f"🎉 Угадал! Выигрыш: +{fmt(ставка)}"
@@ -33,7 +66,8 @@ async def coinflip(inter: discord.Interaction, ставка: app_commands.Range[
     if key not in getattr(bot, "banners", {}):
         key = "lose" if "lose" in getattr(bot, "banners", {}) else "coinflip"
     left = (await bot.get_user(g, uid))["balance"]
-    await send_result(inter, key, f"🪙 Выпал {result}", text, f"В кошельке: {num(left)}",
+    footer = f"В кошельке: {num(left)}" + (f" · {luck}" if luck else "")
+    await send_result(inter, key, f"🪙 Выпал {result}", text, footer,
                       rows=[["coin", "balance"]])
 
 

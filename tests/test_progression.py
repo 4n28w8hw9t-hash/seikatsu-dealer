@@ -456,6 +456,27 @@ class ProgressionTests(IsolatedAsyncioTestCase):
         inter.response.send_message.assert_awaited_once_with("Дуэль уже решена", ephemeral=True)
         inter.response.edit_message.assert_not_awaited()
 
+    async def test_coin_daily_luck_is_limited(self):
+        from sd import games
+        await core.bot.adjust_staff_balance(7, 1, 1000)
+        heads = SimpleNamespace(value="орёл")
+        inter = SimpleNamespace(guild_id=7, user=SimpleNamespace(id=1))
+        balance = lambda: core.bot.get_user(7, 1)   # noqa: E731
+        start = (await balance())["balance"]
+        # 0.52: в удачу дня (55%) — выигрыш, в обычном броске (50%) — проигрыш
+        with patch.object(games.random, "random", return_value=0.52), \
+                patch.object(games, "send_result", AsyncMock()) as sent:
+            await games.coinflip.callback(inter, 200, heads)   # ставка больше 100 — без удачи и не тратит её
+            self.assertEqual((await balance())["balance"], start - 200)
+            self.assertIn("до 100", sent.await_args.args[4])
+            for _ in range(games.LUCKY_FLIPS):
+                await games.coinflip.callback(inter, 100, heads)
+            self.assertEqual((await balance())["balance"], start - 200 + 100 * games.LUCKY_FLIPS)
+            self.assertIn("закончилась", sent.await_args.args[4])
+            await games.coinflip.callback(inter, 100, heads)   # удача дня кончилась — 50/50
+        self.assertEqual((await balance())["balance"], start - 200 + 100 * (games.LUCKY_FLIPS - 1))
+        self.assertEqual(await games.lucky_flips_today(7, 1), games.LUCKY_FLIPS + 1)
+
     async def test_backup_contains_live_wallet(self):
         await core.bot.adjust_staff_balance(7, 1, 25)
         await save_backup(self.path)
